@@ -1,6 +1,6 @@
 export interface SnapshotEntry {
   index: number;
-  pubkey: string; // secp256k1 compressed, 0x-prefixed hex
+  pubkey: string; // secp256k1 uncompressed (64 bytes, no 04 prefix), 0x-prefixed hex
   amount: string; // smallest denomination (unil)
 }
 
