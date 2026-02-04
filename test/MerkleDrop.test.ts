@@ -1,18 +1,18 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { MerkleDrop } from "../typechain-types";
+import { MerkleDrop, NILToken } from "../typechain-types";
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { Point } from "@noble/secp256k1";
 import { SignerWithAddress } from "@nomicfoundation/hardhat-ethers/signers";
 
 describe("MerkleDrop", function () {
+  let token: NILToken;
   let merkleDrop: MerkleDrop;
   let owner: SignerWithAddress;
   let claimer: SignerWithAddress;
   let merkleRoot: string;
   let tree: StandardMerkleTree<[number, string, string]>;
 
-  // test wallet - DO NOT use in production
   const testPrivateKey = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
   let testPubkeyUncompressed: string;
 
@@ -22,13 +22,11 @@ describe("MerkleDrop", function () {
   before(async function () {
     [owner, claimer] = await ethers.getSigners();
 
-    // derive uncompressed pubkey from test private key
     const wallet = new ethers.Wallet(testPrivateKey);
     const compressedPubkey = wallet.signingKey.compressedPublicKey;
     const point = Point.fromHex(compressedPubkey.slice(2));
     testPubkeyUncompressed = "0x" + point.toHex(false).slice(2);
 
-    // build merkle tree with test data
     const leaves: [number, string, string][] = [
       [testIndex, testPubkeyUncompressed, testAmount],
       [1, "0x" + "ab".repeat(64), "500000000"],
@@ -40,19 +38,30 @@ describe("MerkleDrop", function () {
   });
 
   beforeEach(async function () {
-    const factory = await ethers.getContractFactory("MerkleDrop");
-    merkleDrop = await factory.deploy(merkleRoot) as unknown as MerkleDrop;
+    const tokenFactory = await ethers.getContractFactory("NILToken");
+    token = await tokenFactory.deploy() as unknown as NILToken;
+    await token.waitForDeployment();
+
+    const merkleDropFactory = await ethers.getContractFactory("MerkleDrop");
+    merkleDrop = await merkleDropFactory.deploy(
+      await token.getAddress(),
+      merkleRoot
+    ) as unknown as MerkleDrop;
     await merkleDrop.waitForDeployment();
+
+    await token.setMinter(await merkleDrop.getAddress(), true);
   });
 
   describe("claim", function () {
-    it("should allow valid claim with correct proof and signature", async function () {
+    it("should mint tokens on valid claim", async function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
       const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, destination);
       const wallet = new ethers.Wallet(testPrivateKey);
       const signature = await wallet.signMessage(ethers.getBytes(messageHash));
+
+      expect(await token.balanceOf(destination)).to.equal(0);
 
       await expect(
         merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, destination, signature)
@@ -61,6 +70,7 @@ describe("MerkleDrop", function () {
         .withArgs(testIndex, destination, testAmount);
 
       expect(await merkleDrop.claimed(testIndex)).to.be.true;
+      expect(await token.balanceOf(destination)).to.equal(testAmount);
     });
 
     it("should reject duplicate claims", async function () {
@@ -109,7 +119,6 @@ describe("MerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      // sign with wrong private key
       const wrongWallet = ethers.Wallet.createRandom();
       const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, destination);
       const badSignature = await wrongWallet.signMessage(ethers.getBytes(messageHash));
@@ -124,12 +133,10 @@ describe("MerkleDrop", function () {
       const signedDestination = claimer.address;
       const attackerDestination = owner.address;
 
-      // alice signs for her destination
       const wallet = new ethers.Wallet(testPrivateKey);
       const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, signedDestination);
       const signature = await wallet.signMessage(ethers.getBytes(messageHash));
 
-      // attacker tries to use alice's signature but with their own destination
       await expect(
         merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, attackerDestination, signature)
       ).to.be.revertedWithCustomError(merkleDrop, "InvalidSignature");
@@ -190,5 +197,55 @@ describe("MerkleDrop", function () {
       const shortPubkey = "0x" + "ab".repeat(32);
       await expect(merkleDrop.pubkeyToAddress(shortPubkey)).to.be.revertedWith("Invalid pubkey length");
     });
+  });
+});
+
+describe("NILToken", function () {
+  let token: NILToken;
+  let owner: SignerWithAddress;
+  let minter: SignerWithAddress;
+  let user: SignerWithAddress;
+
+  beforeEach(async function () {
+    [owner, minter, user] = await ethers.getSigners();
+
+    const factory = await ethers.getContractFactory("NILToken");
+    token = await factory.deploy() as unknown as NILToken;
+    await token.waitForDeployment();
+  });
+
+  it("should have correct name and symbol", async function () {
+    expect(await token.name()).to.equal("Nillion");
+    expect(await token.symbol()).to.equal("NIL");
+  });
+
+  it("should allow owner to set minter", async function () {
+    await expect(token.setMinter(minter.address, true))
+      .to.emit(token, "MinterUpdated")
+      .withArgs(minter.address, true);
+
+    expect(await token.minters(minter.address)).to.be.true;
+  });
+
+  it("should allow minter to mint tokens", async function () {
+    await token.setMinter(minter.address, true);
+
+    const amount = ethers.parseEther("100");
+    await token.connect(minter).mint(user.address, amount);
+
+    expect(await token.balanceOf(user.address)).to.equal(amount);
+  });
+
+  it("should reject mint from non-minter", async function () {
+    const amount = ethers.parseEther("100");
+    await expect(
+      token.connect(user).mint(user.address, amount)
+    ).to.be.revertedWithCustomError(token, "NotMinter");
+  });
+
+  it("should reject non-owner setting minter", async function () {
+    await expect(
+      token.connect(user).setMinter(minter.address, true)
+    ).to.be.revertedWithCustomError(token, "OwnableUnauthorizedAccount");
   });
 });

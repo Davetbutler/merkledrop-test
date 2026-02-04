@@ -6,8 +6,10 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {NILToken} from "./NILToken.sol";
 
 contract MerkleDrop is Ownable, Pausable {
+    NILToken public immutable token;
     bytes32 public merkleRoot;
     mapping(uint256 => bool) public claimed;
 
@@ -18,7 +20,8 @@ contract MerkleDrop is Ownable, Pausable {
     error InvalidProof();
     error InvalidSignature();
 
-    constructor(bytes32 _merkleRoot) Ownable(msg.sender) {
+    constructor(address _token, bytes32 _merkleRoot) Ownable(msg.sender) {
+        token = NILToken(_token);
         merkleRoot = _merkleRoot;
     }
 
@@ -37,7 +40,7 @@ contract MerkleDrop is Ownable, Pausable {
 
         claimed[index] = true;
 
-        // TODO: mint tokens to destination
+        token.mint(destination, amount);
 
         emit Claimed(index, destination, amount);
     }

@@ -19,7 +19,8 @@ interface MerkleOutput {
 }
 
 interface Deployment {
-  address: string;
+  token: string;
+  merkleDrop: string;
   merkleRoot: string;
   chainId: string;
 }
@@ -72,7 +73,7 @@ export function ClaimForm() {
           parseAbiParameters("uint256, address, uint256, uint256, address"),
           [
             deploymentChainId,
-            deployment.address as Hex,
+            deployment.merkleDrop as Hex,
             BigInt(selectedClaim.index),
             BigInt(selectedClaim.amount),
             address,
@@ -86,7 +87,7 @@ export function ClaimForm() {
       setStatus("Submitting claim...");
 
       writeContract({
-        address: deployment.address as Hex,
+        address: deployment.merkleDrop as Hex,
         abi: MERKLE_DROP_ABI,
         functionName: "claim",
         args: [
@@ -124,7 +125,7 @@ export function ClaimForm() {
           <span className="text-xs uppercase tracking-wider text-white/50">Contract</span>
           <span className="text-xs uppercase tracking-wider text-white/50">Chain {chainId}</span>
         </div>
-        <p className="font-mono text-sm text-white/80 break-all">{deployment.address}</p>
+        <p className="font-mono text-sm text-white/80 break-all">{deployment.merkleDrop}</p>
       </div>
 
       {/* Select Allocation */}

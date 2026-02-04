@@ -5,7 +5,6 @@ async function main() {
   const [deployer] = await ethers.getSigners();
   console.log("Deploying with account:", deployer.address);
 
-  // read merkle root from generated file
   if (!existsSync("merkle-output.json")) {
     console.error("merkle-output.json not found. Run 'npm run generate-merkle' first.");
     process.exit(1);
@@ -15,16 +14,27 @@ async function main() {
   const merkleRoot = merkleOutput.root;
   console.log("Merkle root:", merkleRoot);
 
-  const factory = await ethers.getContractFactory("MerkleDrop");
-  const contract = await factory.deploy(merkleRoot);
-  await contract.waitForDeployment();
+  // deploy token
+  const tokenFactory = await ethers.getContractFactory("NILToken");
+  const token = await tokenFactory.deploy();
+  await token.waitForDeployment();
+  const tokenAddress = await token.getAddress();
+  console.log("NILToken deployed to:", tokenAddress);
 
-  const address = await contract.getAddress();
-  console.log("MerkleDrop deployed to:", address);
+  // deploy merkle drop
+  const merkleDropFactory = await ethers.getContractFactory("MerkleDrop");
+  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot);
+  await merkleDrop.waitForDeployment();
+  const merkleDropAddress = await merkleDrop.getAddress();
+  console.log("MerkleDrop deployed to:", merkleDropAddress);
 
-  // write deployment info for frontend
+  // set merkle drop as minter
+  await token.setMinter(merkleDropAddress, true);
+  console.log("MerkleDrop set as minter on NILToken");
+
   const deployment = {
-    address,
+    token: tokenAddress,
+    merkleDrop: merkleDropAddress,
     merkleRoot,
     chainId: (await ethers.provider.getNetwork()).chainId.toString(),
     deployer: deployer.address,
