@@ -8,3 +8,4 @@ coverage.json
 .env
 *.log
 merkle-output.json
+deployment.json

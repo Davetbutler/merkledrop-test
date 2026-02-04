@@ -10,10 +10,40 @@ Users can claim their tokens by:
 
 The contract verifies both the signature and merkle proof on-chain before minting tokens.
 
+## Token Contract
+
+NIL ERC20: `0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47`
+
 ## Setup
 
 ```bash
 npm install
+cd frontend && npm install && cd ..
+```
+
+## Local Development
+
+Run these in separate terminals:
+
+```bash
+# terminal 1: start local chain
+npm run anvil
+
+# terminal 2: generate merkle data and deploy contract
+npm run dev:setup
+
+# terminal 3: start frontend
+npm run frontend
+```
+
+Then open http://localhost:3000 and connect MetaMask to the local anvil network (chain ID 31337).
+
+### Deploy to Sepolia
+
+```bash
+export SEPOLIA_RPC_URL=https://...
+export PRIVATE_KEY=0x...
+npm run deploy:sepolia
 ```
 
 ## Scripts
@@ -49,8 +79,10 @@ npm test
 ├── scripts/
 │   ├── types.ts         # typescript type definitions
 │   ├── mock-snapshot.ts # mock data for testing
-│   └── generate-merkle-tree.ts
+│   ├── generate-merkle-tree.ts
+│   └── deploy.ts        # deployment script
 ├── test/                # contract tests
+├── frontend/            # next.js claim UI
 └── merkle-output.json   # generated (gitignored)
 ```
 

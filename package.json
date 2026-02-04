@@ -7,7 +7,13 @@
     "compile": "hardhat compile",
     "test": "hardhat test",
     "clean": "hardhat clean",
-    "generate-merkle": "npx ts-node scripts/generate-merkle-tree.ts"
+    "generate-merkle": "npx ts-node scripts/generate-merkle-tree.ts",
+    "deploy:anvil": "hardhat run scripts/deploy.ts --network anvil",
+    "deploy:sepolia": "hardhat run scripts/deploy.ts --network sepolia",
+    "anvil": "anvil",
+    "frontend": "cd frontend && npm run dev",
+    "dev:setup": "npm run generate-merkle && npm run deploy:anvil",
+    "dev": "echo 'Run these in separate terminals:\\n1. npm run anvil\\n2. npm run dev:setup\\n3. npm run frontend'"
   },
   "repository": {
     "type": "git",

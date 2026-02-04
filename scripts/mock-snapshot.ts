@@ -9,7 +9,8 @@ function decompressPubkey(compressed: string): string {
 }
 
 const compressedPubkeys = [
-  "0x02c58491e7b3c767c33da2cb0aae2589a5f8e57e42faea554925e2c91452c1d571",
+  // index 0: anvil account #0 for local testing
+  "0x038318535b54105d4a7aae60c08fc45f9687181b4fdfc625bd1a753fa7397fed75",
   "0x03035d6e388a1e3efd5c1990ced07e1777b3d9db480734e52cf3d50ddae43226a4",
   "0x03b4ab547aa3a02fb56fe0bb97092ab75fd8ca644c78a703c4f7ff902e9213edd0",
   "0x02a1633cafcc01ebfb6d78e39f687a1f0995c62fc95f51ead10a02ee0be551b5dc",
