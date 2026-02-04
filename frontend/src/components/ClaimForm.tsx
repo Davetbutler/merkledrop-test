@@ -24,8 +24,6 @@ interface Deployment {
   chainId: string;
 }
 
-// test private key for local development only
-// corresponds to anvil's first account and mock snapshot index 0
 const TEST_PRIVATE_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
 export function ClaimForm() {
@@ -111,21 +109,31 @@ export function ClaimForm() {
   }, [isSuccess, isError, error]);
 
   if (!deployment || !merkleData) {
-    return <div>Loading...</div>;
+    return (
+      <div className="bg-indigo-950/60 border border-white/10 rounded-lg p-6">
+        <p className="text-white/70">Loading claim data...</p>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="p-4 bg-gray-100 rounded">
-        <h2 className="font-bold mb-2">Contract Info</h2>
-        <p className="text-sm">Address: {deployment.address}</p>
-        <p className="text-sm">Chain ID: {chainId}</p>
+    <div className="bg-indigo-950/60 border border-white/10 rounded-lg p-6 space-y-6">
+      {/* Contract Info */}
+      <div className="border-b border-white/10 pb-4">
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs uppercase tracking-wider text-white/50">Contract</span>
+          <span className="text-xs uppercase tracking-wider text-white/50">Chain {chainId}</span>
+        </div>
+        <p className="font-mono text-sm text-white/80 break-all">{deployment.address}</p>
       </div>
 
-      <div className="p-4 bg-gray-100 rounded">
-        <h2 className="font-bold mb-2">Select Claim</h2>
+      {/* Select Allocation */}
+      <div>
+        <label className="block text-xs uppercase tracking-wider text-white/50 mb-2">
+          Select Allocation
+        </label>
         <select
-          className="w-full p-2 border rounded"
+          className="w-full p-3 bg-indigo-900/50 border border-white/20 rounded text-white focus:outline-none focus:border-blue-500"
           value={selectedClaim?.index ?? ""}
           onChange={(e) => {
             const claim = merkleData.proofs.find(
@@ -135,43 +143,71 @@ export function ClaimForm() {
           }}
         >
           {merkleData.proofs.map((proof) => (
-            <option key={proof.index} value={proof.index}>
-              Index {proof.index} - {(parseInt(proof.amount) / 1e6).toFixed(0)} NIL
+            <option key={proof.index} value={proof.index} className="bg-indigo-950">
+              Index {proof.index} — {(parseInt(proof.amount) / 1e6).toLocaleString()} NIL
             </option>
           ))}
         </select>
       </div>
 
+      {/* Claim Details */}
       {selectedClaim && (
-        <div className="p-4 bg-gray-100 rounded">
-          <h2 className="font-bold mb-2">Claim Details</h2>
-          <p className="text-sm">Index: {selectedClaim.index}</p>
-          <p className="text-sm">
-            Amount: {(parseInt(selectedClaim.amount) / 1e6).toFixed(0)} NIL
-          </p>
-          <p className="text-sm break-all">Pubkey: {selectedClaim.pubkey.slice(0, 20)}...</p>
-          <p className="text-sm">
-            Status: {isClaimed ? "Already Claimed" : "Available"}
-          </p>
+        <div className="bg-indigo-900/30 border border-white/10 rounded p-4 space-y-3">
+          <h3 className="text-sm font-medium text-white mb-3">Claim Details</h3>
+
+          <div className="flex justify-between">
+            <span className="text-sm text-white/50">Index</span>
+            <span className="text-sm text-white font-mono">{selectedClaim.index}</span>
+          </div>
+
+          <div className="flex justify-between">
+            <span className="text-sm text-white/50">Amount</span>
+            <span className="text-sm text-white font-mono">
+              {(parseInt(selectedClaim.amount) / 1e6).toLocaleString()} NIL
+            </span>
+          </div>
+
+          <div>
+            <span className="text-sm text-white/50 block mb-1">Pubkey</span>
+            <p className="font-mono text-xs text-white/60 break-all">{selectedClaim.pubkey}</p>
+          </div>
+
+          <div className="flex justify-between pt-2 border-t border-white/10">
+            <span className="text-sm text-white/50">Status</span>
+            {isClaimed ? (
+              <span className="text-sm text-white/50">Already Claimed</span>
+            ) : (
+              <span className="text-sm text-emerald-400">Available</span>
+            )}
+          </div>
         </div>
       )}
 
+      {/* Claim Button */}
       <button
         onClick={handleClaim}
         disabled={isPending || isClaimed === true}
-        className="w-full px-4 py-2 bg-green-500 text-white rounded hover:bg-green-600 disabled:bg-gray-400"
+        className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {isPending ? "Claiming..." : isClaimed ? "Already Claimed" : "Claim Tokens"}
       </button>
 
+      {/* Status Messages */}
       {status && (
-        <div className="p-4 bg-yellow-100 rounded">
-          <p className="text-sm">{status}</p>
+        <div className={`rounded p-3 text-sm ${
+          status.includes("successful")
+            ? "bg-emerald-500/20 border border-emerald-500/30 text-emerald-300"
+            : status.includes("failed") || status.includes("Error")
+            ? "bg-red-500/20 border border-red-500/30 text-red-300"
+            : "bg-blue-500/20 border border-blue-500/30 text-white/80"
+        }`}>
+          {status}
         </div>
       )}
 
-      <div className="p-4 bg-orange-100 rounded">
-        <p className="text-sm text-orange-800">
+      {/* Test Mode Warning */}
+      <div className="rounded p-3 bg-yellow-500/10 border border-yellow-500/30">
+        <p className="text-sm text-yellow-300">
           Test mode: using hardcoded key. Only index 0 will have valid signature.
         </p>
       </div>
