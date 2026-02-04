@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useAccount, useWriteContract, useReadContract, useChainId } from "wagmi";
-import { keccak256, encodeAbiParameters, parseAbiParameters, Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { useAccount, useAccountEffect, useWriteContract, useReadContract, useChainId, useSignMessage } from "wagmi";
+import { keccak256, encodeAbiParameters, parseAbiParameters, Hex, getAddress, hexToBytes } from "viem";
+import { sha256 } from "@noble/hashes/sha256";
+import { ripemd160 } from "@noble/hashes/ripemd160";
+import { bech32 } from "bech32";
 import { MERKLE_DROP_ABI } from "../config/contract";
 
 interface ClaimProof {
@@ -25,20 +27,54 @@ interface Deployment {
   chainId: string;
 }
 
-const TEST_PRIVATE_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+function pubkeyToAddress(pubkey: Hex): Hex {
+  const hash = keccak256(pubkey);
+  return getAddress(`0x${hash.slice(-40)}`) as Hex;
+}
+
+function pubkeyToNillionAddress(pubkey: Hex): string {
+  const bytes = hexToBytes(pubkey);
+  // compress: x-coord (first 32 bytes) + prefix based on y parity
+  const x = bytes.slice(0, 32);
+  const y = bytes.slice(32, 64);
+  const prefix = (y[31] & 1) === 0 ? 0x02 : 0x03;
+  const compressed = new Uint8Array([prefix, ...x]);
+  const hash = ripemd160(sha256(compressed));
+  const words = bech32.toWords(hash);
+  return bech32.encode("nillion", words);
+}
 
 export function ClaimForm() {
   const { address } = useAccount();
   const chainId = useChainId();
+  const [currentAddress, setCurrentAddress] = useState<string | undefined>(address);
+
+  useAccountEffect({
+    onConnect(data) {
+      setCurrentAddress(data.address);
+    },
+    onDisconnect() {
+      setCurrentAddress(undefined);
+    },
+  });
+
+  // sync address changes that don't trigger connect/disconnect
+  useEffect(() => {
+    if (address !== currentAddress) {
+      setCurrentAddress(address);
+    }
+  }, [address, currentAddress]);
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const [merkleData, setMerkleData] = useState<MerkleOutput | null>(null);
   const [selectedClaim, setSelectedClaim] = useState<ClaimProof | null>(null);
   const [status, setStatus] = useState<string>("");
 
-  const { writeContract, isPending, isSuccess, isError, error } = useWriteContract();
+  const { writeContract, isPending: isWritePending, isSuccess, isError, error } = useWriteContract();
+  const { signMessageAsync, isPending: isSignPending } = useSignMessage();
+  const isPending = isWritePending || isSignPending;
 
-  const { data: isClaimed } = useReadContract({
-    address: deployment?.address as Hex,
+  const { data: isClaimed, refetch: refetchClaimed } = useReadContract({
+    address: deployment?.merkleDrop as Hex,
     abi: MERKLE_DROP_ABI,
     functionName: "claimed",
     args: selectedClaim ? [BigInt(selectedClaim.index)] : undefined,
@@ -53,15 +89,31 @@ export function ClaimForm() {
       .then(([dep, merkle]) => {
         setDeployment(dep);
         setMerkleData(merkle);
-        if (merkle.proofs.length > 0) {
-          setSelectedClaim(merkle.proofs[0]);
-        }
       })
       .catch((e) => setStatus(`Error loading data: ${e.message}`));
   }, []);
 
+  useEffect(() => {
+    setStatus("");
+    if (!merkleData || !currentAddress) {
+      setSelectedClaim(null);
+      return;
+    }
+    const claim = merkleData.proofs.find((p) => {
+      const claimAddress = pubkeyToAddress(p.pubkey as Hex);
+      return claimAddress.toLowerCase() === currentAddress.toLowerCase();
+    });
+    setSelectedClaim(claim ?? null);
+  }, [merkleData, currentAddress]);
+
+  useEffect(() => {
+    if (selectedClaim) {
+      refetchClaimed();
+    }
+  }, [selectedClaim, refetchClaimed]);
+
   async function handleClaim() {
-    if (!deployment || !selectedClaim || !address) return;
+    if (!deployment || !selectedClaim || !currentAddress) return;
 
     setStatus("Signing message...");
 
@@ -76,13 +128,12 @@ export function ClaimForm() {
             deployment.merkleDrop as Hex,
             BigInt(selectedClaim.index),
             BigInt(selectedClaim.amount),
-            address,
+            currentAddress as Hex,
           ]
         )
       );
 
-      const account = privateKeyToAccount(TEST_PRIVATE_KEY);
-      const signature = await account.signMessage({ message: { raw: messageHash } });
+      const signature = await signMessageAsync({ message: { raw: messageHash } });
 
       setStatus("Submitting claim...");
 
@@ -95,7 +146,7 @@ export function ClaimForm() {
           selectedClaim.pubkey as Hex,
           BigInt(selectedClaim.amount),
           selectedClaim.proof as Hex[],
-          address,
+          currentAddress as Hex,
           signature,
         ],
       });
@@ -105,9 +156,12 @@ export function ClaimForm() {
   }
 
   useEffect(() => {
-    if (isSuccess) setStatus("Claim successful!");
+    if (isSuccess) {
+      setStatus("Claim successful!");
+      refetchClaimed();
+    }
     if (isError) setStatus(`Claim failed: ${error?.message}`);
-  }, [isSuccess, isError, error]);
+  }, [isSuccess, isError, error, refetchClaimed]);
 
   if (!deployment || !merkleData) {
     return (
@@ -128,38 +182,10 @@ export function ClaimForm() {
         <p className="font-mono text-sm text-white/80 break-all">{deployment.merkleDrop}</p>
       </div>
 
-      {/* Select Allocation */}
-      <div>
-        <label className="block text-xs uppercase tracking-wider text-white/50 mb-2">
-          Select Allocation
-        </label>
-        <select
-          className="w-full p-3 bg-indigo-900/50 border border-white/20 rounded text-white focus:outline-none focus:border-blue-500"
-          value={selectedClaim?.index ?? ""}
-          onChange={(e) => {
-            const claim = merkleData.proofs.find(
-              (p) => p.index === parseInt(e.target.value)
-            );
-            setSelectedClaim(claim ?? null);
-          }}
-        >
-          {merkleData.proofs.map((proof) => (
-            <option key={proof.index} value={proof.index} className="bg-indigo-950">
-              Index {proof.index} — {(parseInt(proof.amount) / 1e6).toLocaleString()} NIL
-            </option>
-          ))}
-        </select>
-      </div>
-
       {/* Claim Details */}
-      {selectedClaim && (
+      {selectedClaim ? (
         <div className="bg-indigo-900/30 border border-white/10 rounded p-4 space-y-3">
-          <h3 className="text-sm font-medium text-white mb-3">Claim Details</h3>
-
-          <div className="flex justify-between">
-            <span className="text-sm text-white/50">Index</span>
-            <span className="text-sm text-white font-mono">{selectedClaim.index}</span>
-          </div>
+          <h3 className="text-sm font-medium text-white mb-3">Your Allocation</h3>
 
           <div className="flex justify-between">
             <span className="text-sm text-white/50">Amount</span>
@@ -169,8 +195,10 @@ export function ClaimForm() {
           </div>
 
           <div>
-            <span className="text-sm text-white/50 block mb-1">Pubkey</span>
-            <p className="font-mono text-xs text-white/60 break-all">{selectedClaim.pubkey}</p>
+            <span className="text-sm text-white/50 block mb-1">Nillion Address</span>
+            <p className="font-mono text-xs text-white/60 break-all">
+              {pubkeyToNillionAddress(selectedClaim.pubkey as Hex)}
+            </p>
           </div>
 
           <div className="flex justify-between pt-2 border-t border-white/10">
@@ -182,16 +210,24 @@ export function ClaimForm() {
             )}
           </div>
         </div>
+      ) : (
+        <div className="bg-indigo-900/30 border border-white/10 rounded p-4">
+          <p className="text-sm text-white/50 text-center">
+            This wallet is not eligible for the airdrop.
+          </p>
+        </div>
       )}
 
       {/* Claim Button */}
-      <button
-        onClick={handleClaim}
-        disabled={isPending || isClaimed === true}
-        className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {isPending ? "Claiming..." : isClaimed ? "Already Claimed" : "Claim Tokens"}
-      </button>
+      {selectedClaim && (
+        <button
+          onClick={handleClaim}
+          disabled={isPending || isClaimed === true}
+          className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {isPending ? "Claiming..." : isClaimed ? "Already Claimed" : "Claim Tokens"}
+        </button>
+      )}
 
       {/* Status Messages */}
       {status && (
@@ -206,12 +242,6 @@ export function ClaimForm() {
         </div>
       )}
 
-      {/* Test Mode Warning */}
-      <div className="rounded p-3 bg-yellow-500/10 border border-yellow-500/30">
-        <p className="text-sm text-yellow-300">
-          Test mode: using hardcoded key. Only index 0 will have valid signature.
-        </p>
-      </div>
     </div>
   );
 }

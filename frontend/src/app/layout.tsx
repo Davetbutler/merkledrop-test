@@ -3,7 +3,7 @@ import "./globals.css";
 import { Providers } from "../providers";
 
 export const metadata: Metadata = {
-  title: "Nillion Merkle Drop",
+  title: "Nilchain Drop",
   description: "Claim your NIL tokens",
 };
 

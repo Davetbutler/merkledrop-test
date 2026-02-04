@@ -24,7 +24,7 @@ export default function Home() {
             alt="Nillion"
             className="w-16 h-16 mx-auto mb-6"
           />
-          <h1 className="text-4xl font-light text-white mb-2">Merkle Drop</h1>
+          <h1 className="text-4xl font-light text-white mb-2">Nilchain Drop</h1>
           <p className="text-white/60">Loading...</p>
         </div>
       </main>
@@ -40,7 +40,7 @@ export default function Home() {
             alt="Nillion"
             className="w-16 h-16 mx-auto mb-6"
           />
-          <h1 className="text-4xl font-light text-white mb-3">Merkle Drop</h1>
+          <h1 className="text-4xl font-light text-white mb-3">Nilchain Drop</h1>
           <p className="text-white/60">
             Claim your NIL tokens from the Cosmos migration
           </p>
@@ -72,7 +72,7 @@ export default function Home() {
           )}
         </div>
 
-        {isConnected && <ClaimForm />}
+        {isConnected && address && <ClaimForm key={address} />}
       </div>
     </main>
   );
