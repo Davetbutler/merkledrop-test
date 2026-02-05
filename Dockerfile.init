@@ -1,0 +1,26 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+# install curl for health checks
+RUN apk add --no-cache curl
+
+# install dependencies
+COPY package*.json ./
+RUN npm ci
+
+# copy source files
+COPY contracts ./contracts
+COPY scripts ./scripts
+COPY hardhat.config.ts tsconfig.json ./
+
+# create backend dir for init script
+RUN mkdir -p backend
+
+# compile contracts
+RUN npx hardhat compile
+
+# make entrypoint executable
+RUN chmod +x scripts/docker-init.sh
+
+CMD ["scripts/docker-init.sh"]

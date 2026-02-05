@@ -1,44 +1,78 @@
 import express, { Request, Response } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import { existsSync } from "fs";
+import { join } from "path";
 import { initializeSigner, getSignerAddress } from "./lib/signer";
 import { loadMerkleData, getMerkleRoot } from "./lib/merkle";
 import eligibilityRouter from "./routes/eligibility";
 import authorizeRouter from "./routes/authorize";
 
-dotenv.config();
+// load .env from multiple possible locations
+const envPaths = [
+  join(process.cwd(), "config", ".env"),  // docker mount
+  join(process.cwd(), ".env"),             // local dev
+];
+
+for (const envPath of envPaths) {
+  if (existsSync(envPath)) {
+    dotenv.config({ path: envPath });
+    console.log(`Loaded env from: ${envPath}`);
+    break;
+  }
+}
+
+console.log("\n=== Backend Startup Checks ===\n");
+
+// check required files exist
+const merkleDataPaths = [
+  join(__dirname, "../merkle-output.json"),
+  join(process.cwd(), "merkle-output.json"),
+];
+
+const merkleFileFound = merkleDataPaths.find(p => existsSync(p));
+if (!merkleFileFound) {
+  console.error("ERROR: merkle-output.json not found");
+  console.error("Checked paths:");
+  merkleDataPaths.forEach(p => console.error(`  - ${p}`));
+  process.exit(1);
+}
+console.log(`Merkle data: ${merkleFileFound}`);
+
+// check required environment variables
+const requiredEnvVars = ["BACKEND_PRIVATE_KEY", "MERKLE_DROP_ADDRESS"] as const;
+const missingVars = requiredEnvVars.filter(v => !process.env[v]);
+
+if (missingVars.length > 0) {
+  console.error("\nERROR: Missing required environment variables:");
+  missingVars.forEach(v => console.error(`  - ${v}`));
+  process.exit(1);
+}
+
+const privateKey = process.env.BACKEND_PRIVATE_KEY!;
+const merkleDropAddress = process.env.MERKLE_DROP_ADDRESS!;
+
+// initialize signer
+initializeSigner(privateKey);
+console.log(`Signer address: ${getSignerAddress()}`);
+console.log(`MerkleDrop contract: ${merkleDropAddress}`);
+
+// load and validate merkle data
+try {
+  loadMerkleData();
+  console.log(`Merkle root: ${getMerkleRoot()}`);
+} catch (error) {
+  console.error("\nERROR: Failed to load merkle data:", error);
+  process.exit(1);
+}
+
+console.log("\n=== Startup checks passed ===\n");
 
 const app = express();
 const port = process.env.PORT || 3001;
 
 app.use(cors());
 app.use(express.json());
-
-// validate required environment variables
-const privateKey = process.env.BACKEND_PRIVATE_KEY;
-if (!privateKey) {
-  console.error("BACKEND_PRIVATE_KEY environment variable is required");
-  process.exit(1);
-}
-
-const merkleDropAddress = process.env.MERKLE_DROP_ADDRESS;
-if (!merkleDropAddress) {
-  console.error("MERKLE_DROP_ADDRESS environment variable is required");
-  process.exit(1);
-}
-
-initializeSigner(privateKey);
-console.log("Backend signer address:", getSignerAddress());
-console.log("MerkleDrop contract:", merkleDropAddress);
-
-// load merkle data
-try {
-  loadMerkleData();
-  console.log("Merkle root:", getMerkleRoot());
-} catch (error) {
-  console.error("Failed to load merkle data:", error);
-  process.exit(1);
-}
 
 // routes
 app.use("/api/eligibility", eligibilityRouter);

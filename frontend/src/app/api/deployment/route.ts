@@ -3,15 +3,21 @@ import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 
 export async function GET() {
-  const path = join(process.cwd(), "..", "deployment.json");
+  // check docker mount location first, then local dev location
+  const paths = [
+    join(process.cwd(), "public", "deployment.json"),
+    join(process.cwd(), "..", "deployment.json"),
+  ];
 
-  if (!existsSync(path)) {
-    return NextResponse.json(
-      { error: "Deployment not found. Run 'npm run deploy:anvil' first." },
-      { status: 404 }
-    );
+  for (const path of paths) {
+    if (existsSync(path)) {
+      const data = JSON.parse(readFileSync(path, "utf-8"));
+      return NextResponse.json(data);
+    }
   }
 
-  const data = JSON.parse(readFileSync(path, "utf-8"));
-  return NextResponse.json(data);
+  return NextResponse.json(
+    { error: "Deployment configuration not found" },
+    { status: 404 }
+  );
 }

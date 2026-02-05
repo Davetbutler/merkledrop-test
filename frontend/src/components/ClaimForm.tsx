@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useAccount, useWriteContract, useReadContract, useChainId } from "wagmi";
+import { useWriteContract, useReadContract, useChainId } from "wagmi";
 import { Hex } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
 import { connectKeplr, signWithKeplr, isKeplrInstalled } from "../lib/keplr";
@@ -38,8 +38,14 @@ type ClaimStep = "connect-keplr" | "check-eligibility" | "connect-evm" | "author
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:3001";
 
-export function ClaimForm() {
-  const { address: evmAddress, isConnected: evmConnected } = useAccount();
+interface ClaimFormProps {
+  evmAddress?: string;
+  evmConnected: boolean;
+  onConnectEvm: () => void;
+  onDisconnectEvm: () => void;
+}
+
+export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnectEvm }: ClaimFormProps) {
   const chainId = useChainId();
 
   const [deployment, setDeployment] = useState<Deployment | null>(null);
@@ -49,16 +55,18 @@ export function ClaimForm() {
   const [step, setStep] = useState<ClaimStep>("connect-keplr");
   const [status, setStatus] = useState<string>("");
   const [error, setError] = useState<string>("");
+  const [claimSucceeded, setClaimSucceeded] = useState(false);
 
   const { writeContract, isPending: isClaimPending, isSuccess, isError, error: claimError } = useWriteContract();
 
-  const { data: isClaimed, refetch: refetchClaimed, isLoading: isClaimedLoading } = useReadContract({
+  const { data: isClaimed, refetch: refetchClaimed, error: claimedReadError, isLoading: isClaimedLoading } = useReadContract({
     address: deployment?.merkleDrop as Hex,
     abi: MERKLE_DROP_ABI,
     functionName: "claimed",
     args: eligibility?.index !== undefined ? [BigInt(eligibility.index)] : undefined,
     query: { enabled: !!deployment && eligibility?.index !== undefined },
   });
+
 
   // load deployment config
   useEffect(() => {
@@ -69,10 +77,20 @@ export function ClaimForm() {
   }, []);
 
   // check if claimed status is still loading (query enabled but no result yet)
-  const claimedStatusPending = eligibility?.eligible && isClaimed === undefined;
+  const claimedStatusPending = eligibility?.eligible && (isClaimed === undefined || isClaimedLoading);
 
   // update step based on state
   useEffect(() => {
+    // once claimed successfully, stay on success (or already-claimed after refetch)
+    if (claimSucceeded) {
+      if (isClaimed) {
+        setStep("already-claimed");
+      } else {
+        setStep("success");
+      }
+      return;
+    }
+
     if (!cosmosAddress) {
       setStep("connect-keplr");
     } else if (!eligibility) {
@@ -90,25 +108,21 @@ export function ClaimForm() {
     } else if (isClaimed === false && authorization) {
       setStep("claim");
     }
-  }, [cosmosAddress, eligibility, evmConnected, authorization, isClaimed, claimedStatusPending]);
+  }, [cosmosAddress, eligibility, evmConnected, authorization, isClaimed, claimedStatusPending, claimSucceeded]);
 
   useEffect(() => {
-    if (isSuccess) {
+    if (isSuccess && !claimSucceeded) {
+      setClaimSucceeded(true);
       setStep("success");
       setStatus("Claim successful!");
+      setAuthorization(null);
       refetchClaimed();
     }
     if (isError) {
       setError(`Claim failed: ${claimError?.message}`);
     }
-  }, [isSuccess, isError, claimError, refetchClaimed]);
+  }, [isSuccess, isError, claimError, refetchClaimed, claimSucceeded]);
 
-  // clear authorization if already claimed
-  useEffect(() => {
-    if (isClaimed && authorization) {
-      setAuthorization(null);
-    }
-  }, [isClaimed, authorization]);
 
   const handleConnectKeplr = useCallback(async () => {
     setError("");
@@ -270,9 +284,40 @@ export function ClaimForm() {
 
       {/* Cosmos Address */}
       {cosmosAddress && (
-        <div className="bg-indigo-900/30 border border-white/10 rounded p-4">
-          <span className="text-sm text-white/50 block mb-1">Nillion Address</span>
-          <p className="font-mono text-sm text-white/80 break-all">{cosmosAddress}</p>
+        <div className="bg-indigo-900/30 border border-white/10 rounded p-4 flex items-center justify-between">
+          <div>
+            <span className="text-sm text-white/50 block mb-1">Nillion Address</span>
+            <p className="font-mono text-sm text-white/80 break-all">{cosmosAddress}</p>
+          </div>
+          <button
+            onClick={() => {
+              setCosmosAddress(null);
+              setEligibility(null);
+              setAuthorization(null);
+              setClaimSucceeded(false);
+            }}
+            className="text-sm text-white/50 hover:text-white transition-colors ml-4"
+          >
+            Disconnect
+          </button>
+        </div>
+      )}
+
+      {/* EVM Address */}
+      {evmConnected && evmAddress && (
+        <div className="bg-indigo-900/30 border border-white/10 rounded p-4 flex items-center justify-between">
+          <div>
+            <span className="text-sm text-white/50 block mb-1">EVM Address</span>
+            <p className="font-mono text-sm text-white/80">
+              {evmAddress.slice(0, 6)}...{evmAddress.slice(-4)}
+            </p>
+          </div>
+          <button
+            onClick={onDisconnectEvm}
+            className="text-sm text-white/50 hover:text-white transition-colors"
+          >
+            Disconnect
+          </button>
         </div>
       )}
 
@@ -310,10 +355,27 @@ export function ClaimForm() {
           </button>
         )}
 
-        {step === "connect-evm" && (
-          <div className="text-center text-white/70 text-sm py-2">
-            Please connect your MetaMask wallet using the button above.
+        {step === "check-eligibility" && (
+          <div className="text-center text-white/70 text-sm py-3">
+            {isClaimedLoading ? "Reading contract..." : "Checking claim status..."}
+            {eligibility?.index !== undefined && (
+              <span className="block text-xs mt-1">Index: {eligibility.index}</span>
+            )}
+            {claimedReadError && (
+              <span className="block text-xs mt-1 text-red-400">
+                Error: {claimedReadError.message}
+              </span>
+            )}
           </div>
+        )}
+
+        {step === "connect-evm" && (
+          <button
+            onClick={onConnectEvm}
+            className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all"
+          >
+            Connect MetaMask
+          </button>
         )}
 
         {step === "authorize" && (

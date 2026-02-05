@@ -3,15 +3,21 @@ import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 
 export async function GET() {
-  const path = join(process.cwd(), "..", "merkle-output.json");
+  // check docker mount location first, then local dev location
+  const paths = [
+    join(process.cwd(), "public", "merkle-output.json"),
+    join(process.cwd(), "..", "merkle-output.json"),
+  ];
 
-  if (!existsSync(path)) {
-    return NextResponse.json(
-      { error: "Merkle data not found. Run 'npm run generate-merkle' first." },
-      { status: 404 }
-    );
+  for (const path of paths) {
+    if (existsSync(path)) {
+      const data = JSON.parse(readFileSync(path, "utf-8"));
+      return NextResponse.json(data);
+    }
   }
 
-  const data = JSON.parse(readFileSync(path, "utf-8"));
-  return NextResponse.json(data);
+  return NextResponse.json(
+    { error: "Merkle data not found" },
+    { status: 404 }
+  );
 }

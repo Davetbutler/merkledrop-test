@@ -13,12 +13,17 @@ interface AuthorizeRequest {
   pubkey: string;
 }
 
-const chainId = BigInt(process.env.CHAIN_ID || "31337");
-const contractAddress = process.env.MERKLE_DROP_ADDRESS || "";
-const authorizationTtl = parseInt(process.env.AUTHORIZATION_TTL || "300", 10);
-
 router.post("/", async (req: Request, res: Response) => {
   try {
+    const chainId = BigInt(process.env.CHAIN_ID || "31337");
+    const contractAddress = process.env.MERKLE_DROP_ADDRESS;
+    const authorizationTtl = parseInt(process.env.AUTHORIZATION_TTL || "300", 10);
+
+    if (!contractAddress) {
+      res.status(500).json({ error: "MERKLE_DROP_ADDRESS not configured" });
+      return;
+    }
+
     const { cosmosAddress, destination, signature, pubkey } = req.body as AuthorizeRequest;
 
     // validate inputs
