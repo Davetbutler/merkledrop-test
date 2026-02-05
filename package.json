@@ -8,12 +8,19 @@
     "test": "hardhat test",
     "clean": "hardhat clean",
     "generate-merkle": "npx ts-node scripts/generate-merkle-tree.ts",
+    "generate-signer": "npx ts-node scripts/generate-signer.ts",
     "deploy:anvil": "hardhat run scripts/deploy.ts --network anvil",
     "deploy:sepolia": "hardhat run scripts/deploy.ts --network sepolia",
     "anvil": "anvil",
     "frontend": "cd frontend && npm run dev",
+    "backend": "cd backend && npm run dev",
+    "backend:install": "cd backend && npm install",
+    "docker:build": "docker compose build",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f",
     "dev:setup": "npm run generate-merkle && npm run deploy:anvil",
-    "dev": "echo 'Run these in separate terminals:\\n1. npm run anvil\\n2. npm run dev:setup\\n3. npm run frontend'"
+    "dev": "echo 'Run these in separate terminals:\\n1. npm run anvil\\n2. npm run dev:setup\\n3. npm run backend\\n4. npm run frontend'"
   },
   "repository": {
     "type": "git",
@@ -35,8 +42,10 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@noble/hashes": "^2.0.1",
     "@noble/secp256k1": "^3.0.0",
     "@openzeppelin/contracts": "^5.4.0",
-    "@openzeppelin/merkle-tree": "^1.0.8"
+    "@openzeppelin/merkle-tree": "^1.0.8",
+    "bech32": "^2.0.0"
   }
 }

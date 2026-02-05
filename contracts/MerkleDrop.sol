@@ -11,42 +11,52 @@ import {NILToken} from "./NILToken.sol";
 contract MerkleDrop is Ownable, Pausable {
     NILToken public immutable token;
     bytes32 public merkleRoot;
+    address public trustedSigner;
     mapping(uint256 => bool) public claimed;
 
     event Claimed(uint256 indexed index, address indexed destination, uint256 amount);
     event MerkleRootUpdated(bytes32 oldRoot, bytes32 newRoot);
+    event TrustedSignerUpdated(address oldSigner, address newSigner);
 
     error AlreadyClaimed(uint256 index);
     error InvalidProof();
     error InvalidSignature();
+    error DeadlineExpired();
+    error ZeroAddress();
 
     /// @notice Initializes the MerkleDrop contract
     /// @param _token Address of the NIL token contract that will be minted on claims
-    /// @param _merkleRoot Root of the merkle tree containing all valid claims (index, pubkey, amount)
-    constructor(address _token, bytes32 _merkleRoot) Ownable(msg.sender) {
+    /// @param _merkleRoot Root of the merkle tree containing all valid claims (index, cosmosAddressHash, amount)
+    /// @param _trustedSigner Address of the backend signer that authorizes claims
+    constructor(address _token, bytes32 _merkleRoot, address _trustedSigner) Ownable(msg.sender) {
+        if (_trustedSigner == address(0)) revert ZeroAddress();
         token = NILToken(_token);
         merkleRoot = _merkleRoot;
+        trustedSigner = _trustedSigner;
     }
 
-    /// @notice Claims tokens by providing a merkle proof and signature
+    /// @notice Claims tokens by providing a merkle proof and backend authorization
     /// @param index Unique identifier for this claim in the merkle tree
-    /// @param pubkey Uncompressed secp256k1 public key (64 bytes) from the Cosmos wallet
+    /// @param cosmosAddressHash keccak256 hash of the cosmos address string (e.g., "nillion1...")
     /// @param amount Number of tokens to mint (in smallest unit)
-    /// @param proof Merkle proof demonstrating inclusion of (index, pubkey, amount) in the tree
+    /// @param proof Merkle proof demonstrating inclusion of (index, cosmosAddressHash, amount) in the tree
     /// @param destination EVM address where minted tokens will be sent
-    /// @param signature ECDSA signature (65 bytes: r, s, v) proving the pubkey owner authorized this destination
+    /// @param backendSignature ECDSA signature from the trusted backend authorizing this claim
+    /// @param deadline Timestamp after which the backend signature is no longer valid
     function claim(
         uint256 index,
-        bytes calldata pubkey,
+        bytes32 cosmosAddressHash,
         uint256 amount,
         bytes32[] calldata proof,
         address destination,
-        bytes calldata signature
+        bytes calldata backendSignature,
+        uint256 deadline
     ) external whenNotPaused {
         if (claimed[index]) revert AlreadyClaimed(index);
+        if (block.timestamp > deadline) revert DeadlineExpired();
 
-        _verifyProof(index, pubkey, amount, proof);
-        _verifySignature(index, pubkey, amount, destination, signature);
+        _verifyProof(index, cosmosAddressHash, amount, proof);
+        _verifyBackendSignature(index, cosmosAddressHash, amount, destination, deadline, backendSignature);
 
         claimed[index] = true;
 
@@ -57,68 +67,66 @@ contract MerkleDrop is Ownable, Pausable {
 
     /// @dev Verifies the merkle proof for a claim
     /// @param index Claim index in the merkle tree
-    /// @param pubkey Claimant's uncompressed secp256k1 public key
+    /// @param cosmosAddressHash keccak256 hash of the cosmos address string
     /// @param amount Token amount for this claim
     /// @param proof Array of sibling hashes forming the merkle proof
     function _verifyProof(
         uint256 index,
-        bytes calldata pubkey,
+        bytes32 cosmosAddressHash,
         uint256 amount,
         bytes32[] calldata proof
     ) internal view {
-        bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(index, pubkey, amount))));
+        bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(index, cosmosAddressHash, amount))));
         if (!MerkleProof.verify(proof, merkleRoot, leaf)) {
             revert InvalidProof();
         }
     }
 
-    /// @dev Verifies the signature authorizing the claim destination
+    /// @dev Verifies the backend signature authorizing the claim
     /// @param index Claim index (included in signed message to prevent replay)
-    /// @param pubkey Claimant's public key - used to derive expected signer address
+    /// @param cosmosAddressHash keccak256 hash of the cosmos address
     /// @param amount Token amount (included in signed message)
     /// @param destination Target address for minted tokens (included in signed message)
-    /// @param signature EIP-191 personal_sign signature over hash(chainId, contract, index, amount, destination)
-    function _verifySignature(
+    /// @param deadline Expiration timestamp for the signature
+    /// @param backendSignature EIP-191 personal_sign signature from trusted backend
+    function _verifyBackendSignature(
         uint256 index,
-        bytes calldata pubkey,
+        bytes32 cosmosAddressHash,
         uint256 amount,
         address destination,
-        bytes calldata signature
+        uint256 deadline,
+        bytes calldata backendSignature
     ) internal view {
-        bytes32 messageHash = getMessageHash(index, amount, destination);
+        bytes32 messageHash = getAuthorizationHash(index, cosmosAddressHash, amount, destination, deadline);
         bytes32 ethSignedHash = MessageHashUtils.toEthSignedMessageHash(messageHash);
-        address signer = ECDSA.recover(ethSignedHash, signature);
-        address expectedSigner = pubkeyToAddress(pubkey);
-        if (signer != expectedSigner) revert InvalidSignature();
+        address signer = ECDSA.recover(ethSignedHash, backendSignature);
+        if (signer != trustedSigner) revert InvalidSignature();
     }
 
-    /// @notice Computes the message hash that must be signed to authorize a claim
-    /// @dev The hash includes chainId and contract address to prevent cross-chain/cross-contract replay
+    /// @notice Computes the message hash that the backend must sign to authorize a claim
+    /// @dev Includes chainId and contract address to prevent cross-chain/cross-contract replay
     /// @param index Claim index
+    /// @param cosmosAddressHash keccak256 hash of the cosmos address
     /// @param amount Token amount
     /// @param destination Target address for the claim
-    /// @return Hash to be signed (will be wrapped with EIP-191 prefix before signature verification)
-    function getMessageHash(
+    /// @param deadline Expiration timestamp for the authorization
+    /// @return Hash to be signed by the backend (will be wrapped with EIP-191 prefix)
+    function getAuthorizationHash(
         uint256 index,
+        bytes32 cosmosAddressHash,
         uint256 amount,
-        address destination
+        address destination,
+        uint256 deadline
     ) public view returns (bytes32) {
         return keccak256(abi.encode(
             block.chainid,
             address(this),
             index,
+            cosmosAddressHash,
             amount,
-            destination
+            destination,
+            deadline
         ));
-    }
-
-    /// @notice Derives an Ethereum address from an uncompressed secp256k1 public key
-    /// @dev This mirrors how Ethereum addresses are derived: keccak256(pubkey)[12:32]
-    /// @param pubkey 64-byte uncompressed public key (without 0x04 prefix)
-    /// @return Ethereum address corresponding to this public key
-    function pubkeyToAddress(bytes calldata pubkey) public pure returns (address) {
-        require(pubkey.length == 64, "Invalid pubkey length");
-        return address(uint160(uint256(keccak256(pubkey))));
     }
 
     /// @notice Updates the merkle root (admin only)
@@ -128,6 +136,15 @@ contract MerkleDrop is Ownable, Pausable {
         bytes32 oldRoot = merkleRoot;
         merkleRoot = _merkleRoot;
         emit MerkleRootUpdated(oldRoot, _merkleRoot);
+    }
+
+    /// @notice Updates the trusted signer address (admin only)
+    /// @param _trustedSigner New trusted signer address
+    function setTrustedSigner(address _trustedSigner) external onlyOwner {
+        if (_trustedSigner == address(0)) revert ZeroAddress();
+        address oldSigner = trustedSigner;
+        trustedSigner = _trustedSigner;
+        emit TrustedSignerUpdated(oldSigner, _trustedSigner);
     }
 
     /// @notice Pauses all claims (admin only)

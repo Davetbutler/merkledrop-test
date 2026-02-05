@@ -1,172 +1,216 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useAccount, useAccountEffect, useWriteContract, useReadContract, useChainId, useSignMessage } from "wagmi";
-import { keccak256, encodeAbiParameters, parseAbiParameters, Hex, getAddress, hexToBytes } from "viem";
-import { sha256 } from "@noble/hashes/sha256";
-import { ripemd160 } from "@noble/hashes/ripemd160";
-import { bech32 } from "bech32";
+import { useState, useEffect, useCallback } from "react";
+import { useAccount, useWriteContract, useReadContract, useChainId } from "wagmi";
+import { Hex } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
-
-interface ClaimProof {
-  index: number;
-  pubkey: string;
-  amount: string;
-  proof: string[];
-}
-
-interface MerkleOutput {
-  root: string;
-  proofs: ClaimProof[];
-}
+import { connectKeplr, signWithKeplr, isKeplrInstalled } from "../lib/keplr";
 
 interface Deployment {
   token: string;
   merkleDrop: string;
   merkleRoot: string;
+  trustedSigner: string;
   chainId: string;
 }
 
-function pubkeyToAddress(pubkey: Hex): Hex {
-  const hash = keccak256(pubkey);
-  return getAddress(`0x${hash.slice(-40)}`) as Hex;
+interface EligibilityResponse {
+  eligible: boolean;
+  cosmosAddress?: string;
+  index?: number;
+  amount?: string;
+  cosmosAddressHash?: string;
 }
 
-function pubkeyToNillionAddress(pubkey: Hex): string {
-  const bytes = hexToBytes(pubkey);
-  // compress: x-coord (first 32 bytes) + prefix based on y parity
-  const x = bytes.slice(0, 32);
-  const y = bytes.slice(32, 64);
-  const prefix = (y[31] & 1) === 0 ? 0x02 : 0x03;
-  const compressed = new Uint8Array([prefix, ...x]);
-  const hash = ripemd160(sha256(compressed));
-  const words = bech32.toWords(hash);
-  return bech32.encode("nillion", words);
+interface AuthorizationResponse {
+  authorization: {
+    index: number;
+    cosmosAddressHash: string;
+    amount: string;
+    destination: string;
+    deadline: number;
+    signature: string;
+  };
+  proof: string[];
 }
+
+type ClaimStep = "connect-keplr" | "check-eligibility" | "connect-evm" | "authorize" | "claim" | "success";
+
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:3001";
 
 export function ClaimForm() {
-  const { address } = useAccount();
+  const { address: evmAddress, isConnected: evmConnected } = useAccount();
   const chainId = useChainId();
-  const [currentAddress, setCurrentAddress] = useState<string | undefined>(address);
 
-  useAccountEffect({
-    onConnect(data) {
-      setCurrentAddress(data.address);
-    },
-    onDisconnect() {
-      setCurrentAddress(undefined);
-    },
-  });
-
-  // sync address changes that don't trigger connect/disconnect
-  useEffect(() => {
-    if (address !== currentAddress) {
-      setCurrentAddress(address);
-    }
-  }, [address, currentAddress]);
   const [deployment, setDeployment] = useState<Deployment | null>(null);
-  const [merkleData, setMerkleData] = useState<MerkleOutput | null>(null);
-  const [selectedClaim, setSelectedClaim] = useState<ClaimProof | null>(null);
+  const [cosmosAddress, setCosmosAddress] = useState<string | null>(null);
+  const [eligibility, setEligibility] = useState<EligibilityResponse | null>(null);
+  const [authorization, setAuthorization] = useState<AuthorizationResponse | null>(null);
+  const [step, setStep] = useState<ClaimStep>("connect-keplr");
   const [status, setStatus] = useState<string>("");
+  const [error, setError] = useState<string>("");
 
-  const { writeContract, isPending: isWritePending, isSuccess, isError, error } = useWriteContract();
-  const { signMessageAsync, isPending: isSignPending } = useSignMessage();
-  const isPending = isWritePending || isSignPending;
+  const { writeContract, isPending: isClaimPending, isSuccess, isError, error: claimError } = useWriteContract();
 
   const { data: isClaimed, refetch: refetchClaimed } = useReadContract({
     address: deployment?.merkleDrop as Hex,
     abi: MERKLE_DROP_ABI,
     functionName: "claimed",
-    args: selectedClaim ? [BigInt(selectedClaim.index)] : undefined,
-    query: { enabled: !!deployment && !!selectedClaim },
+    args: eligibility?.index !== undefined ? [BigInt(eligibility.index)] : undefined,
+    query: { enabled: !!deployment && eligibility?.index !== undefined },
   });
 
+  // load deployment config
   useEffect(() => {
-    Promise.all([
-      fetch("/api/deployment").then((r) => r.json()),
-      fetch("/api/merkle").then((r) => r.json()),
-    ])
-      .then(([dep, merkle]) => {
-        setDeployment(dep);
-        setMerkleData(merkle);
-      })
-      .catch((e) => setStatus(`Error loading data: ${e.message}`));
+    fetch("/api/deployment")
+      .then((r) => r.json())
+      .then(setDeployment)
+      .catch((e) => setError(`Failed to load deployment: ${e.message}`));
   }, []);
 
+  // update step based on state
   useEffect(() => {
-    setStatus("");
-    if (!merkleData || !currentAddress) {
-      setSelectedClaim(null);
-      return;
+    if (!cosmosAddress) {
+      setStep("connect-keplr");
+    } else if (!eligibility) {
+      setStep("check-eligibility");
+    } else if (!eligibility.eligible) {
+      setStep("connect-keplr");
+    } else if (!evmConnected) {
+      setStep("connect-evm");
+    } else if (!authorization) {
+      setStep("authorize");
+    } else {
+      setStep("claim");
     }
-    const claim = merkleData.proofs.find((p) => {
-      const claimAddress = pubkeyToAddress(p.pubkey as Hex);
-      return claimAddress.toLowerCase() === currentAddress.toLowerCase();
-    });
-    setSelectedClaim(claim ?? null);
-  }, [merkleData, currentAddress]);
+  }, [cosmosAddress, eligibility, evmConnected, authorization]);
 
   useEffect(() => {
-    if (selectedClaim) {
+    if (isSuccess) {
+      setStep("success");
+      setStatus("Claim successful!");
       refetchClaimed();
     }
-  }, [selectedClaim, refetchClaimed]);
+    if (isError) {
+      setError(`Claim failed: ${claimError?.message}`);
+    }
+  }, [isSuccess, isError, claimError, refetchClaimed]);
 
-  async function handleClaim() {
-    if (!deployment || !selectedClaim || !currentAddress) return;
+  const handleConnectKeplr = useCallback(async () => {
+    setError("");
+    setStatus("Connecting to Keplr...");
 
-    setStatus("Signing message...");
+    if (!isKeplrInstalled()) {
+      setError("Keplr wallet not found. Please install the Keplr browser extension.");
+      setStatus("");
+      return;
+    }
 
     try {
-      const deploymentChainId = BigInt(deployment.chainId);
+      const address = await connectKeplr();
+      setCosmosAddress(address);
+      setStatus("");
+    } catch (e) {
+      setError(`Failed to connect Keplr: ${e instanceof Error ? e.message : "Unknown error"}`);
+      setStatus("");
+    }
+  }, []);
 
-      const messageHash = keccak256(
-        encodeAbiParameters(
-          parseAbiParameters("uint256, address, uint256, uint256, address"),
-          [
-            deploymentChainId,
-            deployment.merkleDrop as Hex,
-            BigInt(selectedClaim.index),
-            BigInt(selectedClaim.amount),
-            currentAddress as Hex,
-          ]
-        )
-      );
+  const checkEligibility = useCallback(async () => {
+    if (!cosmosAddress) return;
 
-      const signature = await signMessageAsync({ message: { raw: messageHash } });
+    setError("");
+    setStatus("Checking eligibility...");
 
-      setStatus("Submitting claim...");
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/eligibility/${cosmosAddress}`);
+      const data: EligibilityResponse = await response.json();
+      setEligibility(data);
+      setStatus("");
 
+      if (!data.eligible) {
+        setError("This Nillion address is not eligible for the airdrop.");
+      }
+    } catch (e) {
+      setError(`Failed to check eligibility: ${e instanceof Error ? e.message : "Unknown error"}`);
+      setStatus("");
+    }
+  }, [cosmosAddress]);
+
+  useEffect(() => {
+    if (cosmosAddress && !eligibility) {
+      checkEligibility();
+    }
+  }, [cosmosAddress, eligibility, checkEligibility]);
+
+  const handleAuthorize = useCallback(async () => {
+    if (!cosmosAddress || !evmAddress || !eligibility?.eligible) return;
+
+    setError("");
+    setStatus("Please sign with Keplr to authorize...");
+
+    try {
+      const message = `Authorize claim for ${cosmosAddress} to ${evmAddress}`;
+      const { signature, pubkey } = await signWithKeplr(cosmosAddress, message);
+
+      setStatus("Getting authorization from backend...");
+
+      const response = await fetch(`${BACKEND_URL}/api/authorize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cosmosAddress,
+          destination: evmAddress,
+          signature,
+          pubkey,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || "Authorization failed");
+      }
+
+      const data: AuthorizationResponse = await response.json();
+      setAuthorization(data);
+      setStatus("");
+    } catch (e) {
+      setError(`Authorization failed: ${e instanceof Error ? e.message : "Unknown error"}`);
+      setStatus("");
+    }
+  }, [cosmosAddress, evmAddress, eligibility]);
+
+  const handleClaim = useCallback(async () => {
+    if (!deployment || !authorization || !evmAddress) return;
+
+    setError("");
+    setStatus("Submitting claim transaction...");
+
+    try {
       writeContract({
         address: deployment.merkleDrop as Hex,
         abi: MERKLE_DROP_ABI,
         functionName: "claim",
         args: [
-          BigInt(selectedClaim.index),
-          selectedClaim.pubkey as Hex,
-          BigInt(selectedClaim.amount),
-          selectedClaim.proof as Hex[],
-          currentAddress as Hex,
-          signature,
+          BigInt(authorization.authorization.index),
+          authorization.authorization.cosmosAddressHash as Hex,
+          BigInt(authorization.authorization.amount),
+          authorization.proof as Hex[],
+          evmAddress as Hex,
+          authorization.authorization.signature as Hex,
+          BigInt(authorization.authorization.deadline),
         ],
       });
     } catch (e) {
-      setStatus(`Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+      setError(`Claim failed: ${e instanceof Error ? e.message : "Unknown error"}`);
+      setStatus("");
     }
-  }
+  }, [deployment, authorization, evmAddress, writeContract]);
 
-  useEffect(() => {
-    if (isSuccess) {
-      setStatus("Claim successful!");
-      refetchClaimed();
-    }
-    if (isError) setStatus(`Claim failed: ${error?.message}`);
-  }, [isSuccess, isError, error, refetchClaimed]);
-
-  if (!deployment || !merkleData) {
+  if (!deployment) {
     return (
       <div className="bg-indigo-950/60 border border-white/10 rounded-lg p-6">
-        <p className="text-white/70">Loading claim data...</p>
+        <p className="text-white/70">Loading...</p>
       </div>
     );
   }
@@ -182,23 +226,52 @@ export function ClaimForm() {
         <p className="font-mono text-sm text-white/80 break-all">{deployment.merkleDrop}</p>
       </div>
 
-      {/* Claim Details */}
-      {selectedClaim ? (
+      {/* Step Progress */}
+      <div className="flex items-center justify-between text-xs">
+        {["Keplr", "Eligibility", "MetaMask", "Authorize", "Claim"].map((label, i) => {
+          const steps: ClaimStep[] = ["connect-keplr", "check-eligibility", "connect-evm", "authorize", "claim"];
+          const currentIndex = steps.indexOf(step);
+          const isActive = i === currentIndex;
+          const isComplete = i < currentIndex || step === "success";
+
+          return (
+            <div key={label} className="flex items-center">
+              <div
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${
+                  isComplete
+                    ? "bg-emerald-500 text-white"
+                    : isActive
+                    ? "bg-blue-500 text-white"
+                    : "bg-white/10 text-white/50"
+                }`}
+              >
+                {isComplete ? "✓" : i + 1}
+              </div>
+              <span className={`ml-1 ${isActive ? "text-white" : "text-white/50"}`}>{label}</span>
+              {i < 4 && <div className="w-4 h-px bg-white/20 mx-2" />}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Cosmos Address */}
+      {cosmosAddress && (
+        <div className="bg-indigo-900/30 border border-white/10 rounded p-4">
+          <span className="text-sm text-white/50 block mb-1">Nillion Address</span>
+          <p className="font-mono text-sm text-white/80 break-all">{cosmosAddress}</p>
+        </div>
+      )}
+
+      {/* Eligibility Info */}
+      {eligibility?.eligible && (
         <div className="bg-indigo-900/30 border border-white/10 rounded p-4 space-y-3">
           <h3 className="text-sm font-medium text-white mb-3">Your Allocation</h3>
 
           <div className="flex justify-between">
             <span className="text-sm text-white/50">Amount</span>
             <span className="text-sm text-white font-mono">
-              {(parseInt(selectedClaim.amount) / 1e6).toLocaleString()} NIL
+              {(parseInt(eligibility.amount || "0") / 1e6).toLocaleString()} NIL
             </span>
-          </div>
-
-          <div>
-            <span className="text-sm text-white/50 block mb-1">Nillion Address</span>
-            <p className="font-mono text-xs text-white/60 break-all">
-              {pubkeyToNillionAddress(selectedClaim.pubkey as Hex)}
-            </p>
           </div>
 
           <div className="flex justify-between pt-2 border-t border-white/10">
@@ -210,38 +283,65 @@ export function ClaimForm() {
             )}
           </div>
         </div>
-      ) : (
-        <div className="bg-indigo-900/30 border border-white/10 rounded p-4">
-          <p className="text-sm text-white/50 text-center">
-            This wallet is not eligible for the airdrop.
-          </p>
-        </div>
       )}
 
-      {/* Claim Button */}
-      {selectedClaim && (
-        <button
-          onClick={handleClaim}
-          disabled={isPending || isClaimed === true}
-          className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isPending ? "Claiming..." : isClaimed ? "Already Claimed" : "Claim Tokens"}
-        </button>
-      )}
+      {/* Action Buttons */}
+      <div className="space-y-3">
+        {step === "connect-keplr" && (
+          <button
+            onClick={handleConnectKeplr}
+            className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all"
+          >
+            Connect Keplr Wallet
+          </button>
+        )}
+
+        {step === "connect-evm" && (
+          <div className="text-center text-white/70 text-sm py-2">
+            Please connect your MetaMask wallet using the button above.
+          </div>
+        )}
+
+        {step === "authorize" && (
+          <button
+            onClick={handleAuthorize}
+            disabled={!evmAddress}
+            className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50"
+          >
+            Authorize with Keplr
+          </button>
+        )}
+
+        {step === "claim" && (
+          <button
+            onClick={handleClaim}
+            disabled={isClaimPending || isClaimed === true}
+            className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isClaimPending ? "Claiming..." : isClaimed ? "Already Claimed" : "Claim Tokens"}
+          </button>
+        )}
+
+        {step === "success" && (
+          <div className="bg-emerald-500/20 border border-emerald-500/30 rounded p-4 text-center">
+            <span className="text-emerald-300 text-lg">Claim Successful!</span>
+          </div>
+        )}
+      </div>
 
       {/* Status Messages */}
       {status && (
-        <div className={`rounded p-3 text-sm ${
-          status.includes("successful")
-            ? "bg-emerald-500/20 border border-emerald-500/30 text-emerald-300"
-            : status.includes("failed") || status.includes("Error")
-            ? "bg-red-500/20 border border-red-500/30 text-red-300"
-            : "bg-blue-500/20 border border-blue-500/30 text-white/80"
-        }`}>
+        <div className="bg-blue-500/20 border border-blue-500/30 rounded p-3 text-sm text-white/80">
           {status}
         </div>
       )}
 
+      {/* Error Messages */}
+      {error && (
+        <div className="bg-red-500/20 border border-red-500/30 rounded p-3 text-sm text-red-300">
+          {error}
+        </div>
+      )}
     </div>
   );
 }

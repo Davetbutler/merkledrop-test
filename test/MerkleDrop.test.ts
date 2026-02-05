@@ -2,38 +2,35 @@ import { expect } from "chai";
 import { ethers } from "hardhat";
 import { MerkleDrop, NILToken } from "../typechain-types";
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
-import { Point } from "@noble/secp256k1";
 import { SignerWithAddress } from "@nomicfoundation/hardhat-ethers/signers";
 
 describe("MerkleDrop", function () {
   let token: NILToken;
   let merkleDrop: MerkleDrop;
   let owner: SignerWithAddress;
+  let backendSigner: SignerWithAddress;
   let claimer: SignerWithAddress;
   let merkleRoot: string;
   let tree: StandardMerkleTree<[number, string, string]>;
 
-  const testPrivateKey = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
-  let testPubkeyUncompressed: string;
+  const testCosmosAddress = "nillion1qg5ega6dykkxc307y25pecuufrjkxkaggkkxc7";
+  let testCosmosAddressHash: string;
 
   const testAmount = "1000000000";
   const testIndex = 0;
 
   before(async function () {
-    [owner, claimer] = await ethers.getSigners();
+    [owner, backendSigner, claimer] = await ethers.getSigners();
 
-    const wallet = new ethers.Wallet(testPrivateKey);
-    const compressedPubkey = wallet.signingKey.compressedPublicKey;
-    const point = Point.fromHex(compressedPubkey.slice(2));
-    testPubkeyUncompressed = "0x" + point.toHex(false).slice(2);
+    testCosmosAddressHash = ethers.keccak256(ethers.toUtf8Bytes(testCosmosAddress));
 
     const leaves: [number, string, string][] = [
-      [testIndex, testPubkeyUncompressed, testAmount],
-      [1, "0x" + "ab".repeat(64), "500000000"],
-      [2, "0x" + "cd".repeat(64), "2500000000"],
+      [testIndex, testCosmosAddressHash, testAmount],
+      [1, ethers.keccak256(ethers.toUtf8Bytes("nillion1abc")), "500000000"],
+      [2, ethers.keccak256(ethers.toUtf8Bytes("nillion1def")), "2500000000"],
     ];
 
-    tree = StandardMerkleTree.of(leaves, ["uint256", "bytes", "uint256"]);
+    tree = StandardMerkleTree.of(leaves, ["uint256", "bytes32", "uint256"]);
     merkleRoot = tree.root;
   });
 
@@ -45,26 +42,59 @@ describe("MerkleDrop", function () {
     const merkleDropFactory = await ethers.getContractFactory("MerkleDrop");
     merkleDrop = await merkleDropFactory.deploy(
       await token.getAddress(),
-      merkleRoot
+      merkleRoot,
+      backendSigner.address
     ) as unknown as MerkleDrop;
     await merkleDrop.waitForDeployment();
 
     await token.setMinter(await merkleDrop.getAddress(), true);
   });
 
+  async function signAuthorization(
+    signer: SignerWithAddress,
+    index: number,
+    cosmosAddressHash: string,
+    amount: string,
+    destination: string,
+    deadline: number
+  ): Promise<string> {
+    const messageHash = await merkleDrop.getAuthorizationHash(
+      index,
+      cosmosAddressHash,
+      amount,
+      destination,
+      deadline
+    );
+    return signer.signMessage(ethers.getBytes(messageHash));
+  }
+
   describe("claim", function () {
-    it("should mint tokens on valid claim", async function () {
+    it("should mint tokens on valid claim with backend signature", async function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300; // 5 minutes from now
 
-      const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, destination);
-      const wallet = new ethers.Wallet(testPrivateKey);
-      const signature = await wallet.signMessage(ethers.getBytes(messageHash));
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
 
       expect(await token.balanceOf(destination)).to.equal(0);
 
       await expect(
-        merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, destination, signature)
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          signature,
+          deadline
+        )
       )
         .to.emit(merkleDrop, "Claimed")
         .withArgs(testIndex, destination, testAmount);
@@ -76,28 +106,64 @@ describe("MerkleDrop", function () {
     it("should reject duplicate claims", async function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
 
-      const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, destination);
-      const wallet = new ethers.Wallet(testPrivateKey);
-      const signature = await wallet.signMessage(ethers.getBytes(messageHash));
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
 
-      await merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, destination, signature);
+      await merkleDrop.claim(
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        proof,
+        destination,
+        signature,
+        deadline
+      );
 
       await expect(
-        merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, destination, signature)
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          signature,
+          deadline
+        )
       ).to.be.revertedWithCustomError(merkleDrop, "AlreadyClaimed");
     });
 
     it("should reject invalid merkle proof", async function () {
       const badProof = [ethers.ZeroHash];
       const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
 
-      const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, destination);
-      const wallet = new ethers.Wallet(testPrivateKey);
-      const signature = await wallet.signMessage(ethers.getBytes(messageHash));
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
 
       await expect(
-        merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, badProof, destination, signature)
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          badProof,
+          destination,
+          signature,
+          deadline
+        )
       ).to.be.revertedWithCustomError(merkleDrop, "InvalidProof");
     });
 
@@ -105,26 +171,55 @@ describe("MerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
       const wrongAmount = "9999999999";
+      const deadline = Math.floor(Date.now() / 1000) + 300;
 
-      const wallet = new ethers.Wallet(testPrivateKey);
-      const messageHash = await merkleDrop.getMessageHash(testIndex, wrongAmount, destination);
-      const signature = await wallet.signMessage(ethers.getBytes(messageHash));
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        wrongAmount,
+        destination,
+        deadline
+      );
 
       await expect(
-        merkleDrop.claim(testIndex, testPubkeyUncompressed, wrongAmount, proof, destination, signature)
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          wrongAmount,
+          proof,
+          destination,
+          signature,
+          deadline
+        )
       ).to.be.revertedWithCustomError(merkleDrop, "InvalidProof");
     });
 
-    it("should reject invalid signature", async function () {
+    it("should reject signature from wrong signer", async function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
 
-      const wrongWallet = ethers.Wallet.createRandom();
-      const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, destination);
-      const badSignature = await wrongWallet.signMessage(ethers.getBytes(messageHash));
+      // sign with wrong signer (owner instead of backendSigner)
+      const badSignature = await signAuthorization(
+        owner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
 
       await expect(
-        merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, destination, badSignature)
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          badSignature,
+          deadline
+        )
       ).to.be.revertedWithCustomError(merkleDrop, "InvalidSignature");
     });
 
@@ -132,14 +227,55 @@ describe("MerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const signedDestination = claimer.address;
       const attackerDestination = owner.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
 
-      const wallet = new ethers.Wallet(testPrivateKey);
-      const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, signedDestination);
-      const signature = await wallet.signMessage(ethers.getBytes(messageHash));
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        signedDestination,
+        deadline
+      );
 
       await expect(
-        merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, attackerDestination, signature)
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          attackerDestination,
+          signature,
+          deadline
+        )
       ).to.be.revertedWithCustomError(merkleDrop, "InvalidSignature");
+    });
+
+    it("should reject expired deadline", async function () {
+      const proof = tree.getProof(testIndex);
+      const destination = claimer.address;
+      const expiredDeadline = Math.floor(Date.now() / 1000) - 100; // in the past
+
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        expiredDeadline
+      );
+
+      await expect(
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          signature,
+          expiredDeadline
+        )
+      ).to.be.revertedWithCustomError(merkleDrop, "DeadlineExpired");
     });
 
     it("should reject when paused", async function () {
@@ -147,13 +283,27 @@ describe("MerkleDrop", function () {
 
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
 
-      const messageHash = await merkleDrop.getMessageHash(testIndex, testAmount, destination);
-      const wallet = new ethers.Wallet(testPrivateKey);
-      const signature = await wallet.signMessage(ethers.getBytes(messageHash));
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
 
       await expect(
-        merkleDrop.claim(testIndex, testPubkeyUncompressed, testAmount, proof, destination, signature)
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          signature,
+          deadline
+        )
       ).to.be.revertedWithCustomError(merkleDrop, "EnforcedPause");
     });
   });
@@ -175,6 +325,27 @@ describe("MerkleDrop", function () {
       ).to.be.revertedWithCustomError(merkleDrop, "OwnableUnauthorizedAccount");
     });
 
+    it("should allow owner to update trusted signer", async function () {
+      const newSigner = claimer.address;
+      await expect(merkleDrop.setTrustedSigner(newSigner))
+        .to.emit(merkleDrop, "TrustedSignerUpdated")
+        .withArgs(backendSigner.address, newSigner);
+
+      expect(await merkleDrop.trustedSigner()).to.equal(newSigner);
+    });
+
+    it("should reject setting trusted signer to zero address", async function () {
+      await expect(
+        merkleDrop.setTrustedSigner(ethers.ZeroAddress)
+      ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
+    });
+
+    it("should reject non-owner updating trusted signer", async function () {
+      await expect(
+        merkleDrop.connect(claimer).setTrustedSigner(claimer.address)
+      ).to.be.revertedWithCustomError(merkleDrop, "OwnableUnauthorizedAccount");
+    });
+
     it("should allow owner to pause and unpause", async function () {
       await merkleDrop.pause();
       expect(await merkleDrop.paused()).to.be.true;
@@ -184,18 +355,16 @@ describe("MerkleDrop", function () {
     });
   });
 
-  describe("pubkeyToAddress", function () {
-    it("should derive correct address from pubkey", async function () {
-      const wallet = new ethers.Wallet(testPrivateKey);
-      const expectedAddress = wallet.address;
-
-      const derivedAddress = await merkleDrop.pubkeyToAddress(testPubkeyUncompressed);
-      expect(derivedAddress).to.equal(expectedAddress);
-    });
-
-    it("should reject invalid pubkey length", async function () {
-      const shortPubkey = "0x" + "ab".repeat(32);
-      await expect(merkleDrop.pubkeyToAddress(shortPubkey)).to.be.revertedWith("Invalid pubkey length");
+  describe("constructor", function () {
+    it("should reject zero address for trusted signer", async function () {
+      const merkleDropFactory = await ethers.getContractFactory("MerkleDrop");
+      await expect(
+        merkleDropFactory.deploy(
+          await token.getAddress(),
+          merkleRoot,
+          ethers.ZeroAddress
+        )
+      ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
     });
   });
 });

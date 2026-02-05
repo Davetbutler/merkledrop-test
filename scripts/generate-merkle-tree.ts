@@ -1,4 +1,5 @@
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
+import { keccak256, toUtf8Bytes } from "ethers";
 import { writeFileSync } from "fs";
 import { mockSnapshot } from "./mock-snapshot";
 import { MerkleOutput, ClaimProof } from "./types";
@@ -8,13 +9,12 @@ type LeafValue = [number, string, string];
 function generateMerkleTree(): MerkleOutput {
   console.log(`Processing ${mockSnapshot.length} snapshot entries...\n`);
 
-  const leaves: LeafValue[] = mockSnapshot.map((entry) => [
-    entry.index,
-    entry.pubkey,
-    entry.amount,
-  ]);
+  const leaves: LeafValue[] = mockSnapshot.map((entry) => {
+    const cosmosAddressHash = keccak256(toUtf8Bytes(entry.cosmosAddress));
+    return [entry.index, cosmosAddressHash, entry.amount];
+  });
 
-  const tree = StandardMerkleTree.of(leaves, ["uint256", "bytes", "uint256"]);
+  const tree = StandardMerkleTree.of(leaves, ["uint256", "bytes32", "uint256"]);
 
   console.log("Merkle Root:", tree.root);
   console.log("");
@@ -22,9 +22,12 @@ function generateMerkleTree(): MerkleOutput {
   const proofs: ClaimProof[] = [];
   for (const [i, value] of tree.entries()) {
     const proof = tree.getProof(i);
+    const entry = mockSnapshot[i];
+
     proofs.push({
       index: value[0] as number,
-      pubkey: value[1] as string,
+      cosmosAddress: entry.cosmosAddress,
+      cosmosAddressHash: value[1] as string,
       amount: value[2] as string,
       proof,
     });
@@ -32,7 +35,8 @@ function generateMerkleTree(): MerkleOutput {
     if (i === 0) {
       console.log("Example proof for first entry:");
       console.log(`  index: ${value[0]}`);
-      console.log(`  pubkey: ${value[1]}`);
+      console.log(`  cosmosAddress: ${entry.cosmosAddress}`);
+      console.log(`  cosmosAddressHash: ${value[1]}`);
       console.log(`  amount: ${value[2]}`);
       console.log(`  proof: [${proof.length} hashes]`);
       console.log("");

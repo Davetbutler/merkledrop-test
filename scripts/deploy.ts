@@ -14,6 +14,11 @@ async function main() {
   const merkleRoot = merkleOutput.root;
   console.log("Merkle root:", merkleRoot);
 
+  // for local development, use the deployer as the trusted signer
+  // in production, this should be a separate backend signing key
+  const trustedSigner = process.env.TRUSTED_SIGNER || deployer.address;
+  console.log("Trusted signer:", trustedSigner);
+
   // deploy token
   const tokenFactory = await ethers.getContractFactory("NILToken");
   const token = await tokenFactory.deploy();
@@ -23,7 +28,7 @@ async function main() {
 
   // deploy merkle drop
   const merkleDropFactory = await ethers.getContractFactory("MerkleDrop");
-  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot);
+  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot, trustedSigner);
   await merkleDrop.waitForDeployment();
   const merkleDropAddress = await merkleDrop.getAddress();
   console.log("MerkleDrop deployed to:", merkleDropAddress);
@@ -36,6 +41,7 @@ async function main() {
     token: tokenAddress,
     merkleDrop: merkleDropAddress,
     merkleRoot,
+    trustedSigner,
     chainId: (await ethers.provider.getNetwork()).chainId.toString(),
     deployer: deployer.address,
   };

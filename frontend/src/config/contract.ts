@@ -2,11 +2,12 @@ export const MERKLE_DROP_ABI = [
   {
     inputs: [
       { name: "index", type: "uint256" },
-      { name: "pubkey", type: "bytes" },
+      { name: "cosmosAddressHash", type: "bytes32" },
       { name: "amount", type: "uint256" },
       { name: "proof", type: "bytes32[]" },
       { name: "destination", type: "address" },
-      { name: "signature", type: "bytes" },
+      { name: "backendSignature", type: "bytes" },
+      { name: "deadline", type: "uint256" },
     ],
     name: "claim",
     outputs: [],
@@ -23,10 +24,12 @@ export const MERKLE_DROP_ABI = [
   {
     inputs: [
       { name: "index", type: "uint256" },
+      { name: "cosmosAddressHash", type: "bytes32" },
       { name: "amount", type: "uint256" },
       { name: "destination", type: "address" },
+      { name: "deadline", type: "uint256" },
     ],
-    name: "getMessageHash",
+    name: "getAuthorizationHash",
     outputs: [{ name: "", type: "bytes32" }],
     stateMutability: "view",
     type: "function",
@@ -35,6 +38,13 @@ export const MERKLE_DROP_ABI = [
     inputs: [],
     name: "merkleRoot",
     outputs: [{ name: "", type: "bytes32" }],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [],
+    name: "trustedSigner",
+    outputs: [{ name: "", type: "address" }],
     stateMutability: "view",
     type: "function",
   },

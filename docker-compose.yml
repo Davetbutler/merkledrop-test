@@ -1,0 +1,14 @@
+services:
+  backend:
+    image: ghcr.io/01builders/nillion-merkledrop-backend:latest
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - BACKEND_PRIVATE_KEY=${BACKEND_PRIVATE_KEY}
+      - MERKLE_DROP_ADDRESS=${MERKLE_DROP_ADDRESS}
+      - CHAIN_ID=${CHAIN_ID:-31337}
+      - AUTHORIZATION_TTL=${AUTHORIZATION_TTL:-300}
+    volumes:
+      - ./merkle-output.json:/app/merkle-output.json:ro
+    restart: unless-stopped

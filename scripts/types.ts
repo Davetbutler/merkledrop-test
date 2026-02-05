@@ -1,12 +1,13 @@
 export interface SnapshotEntry {
   index: number;
-  pubkey: string; // secp256k1 uncompressed (64 bytes, no 04 prefix), 0x-prefixed hex
+  cosmosAddress: string; // bech32 address (e.g., "nillion1...")
   amount: string; // smallest denomination (unil)
 }
 
 export interface ClaimProof {
   index: number;
-  pubkey: string;
+  cosmosAddress: string;
+  cosmosAddressHash: string; // keccak256 of cosmosAddress, 0x-prefixed hex
   amount: string;
   proof: string[];
 }
