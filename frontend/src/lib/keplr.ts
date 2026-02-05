@@ -89,7 +89,12 @@ const NILLION_CHAIN_INFO: ChainInfo = {
   stakeCurrency: { coinDenom: "NIL", coinMinimalDenom: "unil", coinDecimals: 6 },
 };
 
-export async function connectKeplr(): Promise<string> {
+export interface KeplrConnection {
+  address: string;
+  pubkey: Uint8Array;
+}
+
+export async function connectKeplr(): Promise<KeplrConnection> {
   if (!window.keplr) {
     throw new Error("Keplr wallet not found. Please install Keplr extension.");
   }
@@ -102,7 +107,10 @@ export async function connectKeplr(): Promise<string> {
 
   await window.keplr.enable(NILLION_CHAIN_ID);
   const key = await window.keplr.getKey(NILLION_CHAIN_ID);
-  return key.bech32Address;
+  return {
+    address: key.bech32Address,
+    pubkey: key.pubKey,
+  };
 }
 
 export async function signWithKeplr(

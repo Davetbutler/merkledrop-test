@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {NILToken} from "./NILToken.sol";
+import {CosmosVerifier} from "./lib/CosmosVerifier.sol";
+
+/// @title TrustlessMerkleDrop
+/// @notice Trustless airdrop contract that verifies Cosmos ADR-036 signatures on-chain
+/// @dev Users prove Cosmos address ownership directly to the contract without backend
+contract TrustlessMerkleDrop is Ownable, Pausable {
+    using CosmosVerifier for bytes;
+
+    NILToken public immutable token;
+    bytes32 public merkleRoot;
+    string public bech32Prefix;
+    mapping(uint256 => bool) public claimed;
+
+    event Claimed(uint256 indexed index, address indexed destination, string cosmosAddress, uint256 amount);
+    event MerkleRootUpdated(bytes32 oldRoot, bytes32 newRoot);
+
+    error AlreadyClaimed(uint256 index);
+    error InvalidProof();
+    error InvalidSignature();
+    error PubkeyAddressMismatch();
+    error InvalidPubkeyLength();
+    error InvalidSignatureLength();
+
+    /// @notice Initializes the TrustlessMerkleDrop contract
+    /// @param _token Address of the NIL token contract that will be minted on claims
+    /// @param _merkleRoot Root of the merkle tree containing all valid claims
+    /// @param _bech32Prefix The bech32 prefix for cosmos addresses (e.g., "nillion")
+    constructor(
+        address _token,
+        bytes32 _merkleRoot,
+        string memory _bech32Prefix
+    ) Ownable(msg.sender) {
+        token = NILToken(_token);
+        merkleRoot = _merkleRoot;
+        bech32Prefix = _bech32Prefix;
+    }
+
+    /// @notice Claims tokens by proving Cosmos address ownership with a signature
+    /// @param index Unique identifier for this claim in the merkle tree
+    /// @param amount Number of tokens to mint (in smallest unit)
+    /// @param proof Merkle proof demonstrating inclusion in the tree
+    /// @param destination EVM address where minted tokens will be sent
+    /// @param compressedPubkey 33-byte compressed secp256k1 public key from Keplr
+    /// @param signature 64-byte signature (r || s) from Keplr ADR-036 signing
+    /// @param cosmosAddress The bech32 cosmos address string (e.g., "nillion1...")
+    function claim(
+        uint256 index,
+        uint256 amount,
+        bytes32[] calldata proof,
+        address destination,
+        bytes calldata compressedPubkey,
+        bytes calldata signature,
+        string calldata cosmosAddress
+    ) external whenNotPaused {
+        if (claimed[index]) revert AlreadyClaimed(index);
+        if (compressedPubkey.length != 33) revert InvalidPubkeyLength();
+        if (signature.length != 64) revert InvalidSignatureLength();
+
+        // step 1: derive cosmos address from pubkey and verify it matches claimed address
+        _verifyPubkeyMatchesAddress(compressedPubkey, cosmosAddress);
+
+        // step 2: verify merkle proof using keccak256(cosmosAddress)
+        bytes32 cosmosAddressHash = keccak256(bytes(cosmosAddress));
+        _verifyProof(index, cosmosAddressHash, amount, proof);
+
+        // step 3: verify cosmos signature
+        _verifyCosmosSignature(cosmosAddress, destination, compressedPubkey, signature);
+
+        // step 4: mark claimed and mint
+        claimed[index] = true;
+        token.mint(destination, amount);
+
+        emit Claimed(index, destination, cosmosAddress, amount);
+    }
+
+    /// @dev Verifies the compressed pubkey derives to the claimed cosmos address
+    function _verifyPubkeyMatchesAddress(
+        bytes calldata compressedPubkey,
+        string calldata cosmosAddress
+    ) internal view {
+        // derive address bytes from pubkey
+        bytes20 derivedAddrBytes = CosmosVerifier.deriveCosmosAddressBytes(compressedPubkey);
+
+        // convert to bech32 string
+        string memory derivedAddress = CosmosVerifier.toBech32(bech32Prefix, derivedAddrBytes);
+
+        // compare (case-insensitive comparison of the addresses)
+        if (keccak256(bytes(_toLowerCase(derivedAddress))) != keccak256(bytes(_toLowerCase(cosmosAddress)))) {
+            revert PubkeyAddressMismatch();
+        }
+    }
+
+    /// @dev Verifies the merkle proof for a claim
+    function _verifyProof(
+        uint256 index,
+        bytes32 cosmosAddressHash,
+        uint256 amount,
+        bytes32[] calldata proof
+    ) internal view {
+        bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(index, cosmosAddressHash, amount))));
+        if (!MerkleProof.verify(proof, merkleRoot, leaf)) {
+            revert InvalidProof();
+        }
+    }
+
+    /// @dev Verifies the Cosmos ADR-036 signature
+    function _verifyCosmosSignature(
+        string calldata cosmosAddress,
+        address destination,
+        bytes calldata compressedPubkey,
+        bytes calldata signature
+    ) internal view {
+        // build the message that was signed
+        string memory message = _buildClaimMessage(cosmosAddress, destination);
+
+        // build ADR-036 message hash
+        bytes32 messageHash = CosmosVerifier.buildAdr036MessageHash(cosmosAddress, message);
+
+        // decompress pubkey
+        (uint256 pubkeyX, uint256 pubkeyY) = CosmosVerifier.decompressPubkey(compressedPubkey);
+
+        // verify signature
+        if (!CosmosVerifier.verifySignature(messageHash, signature, pubkeyX, pubkeyY)) {
+            revert InvalidSignature();
+        }
+    }
+
+    /// @dev Builds the claim message that must be signed
+    /// @param cosmosAddress The cosmos address claiming
+    /// @param destination The EVM destination address
+    function _buildClaimMessage(
+        string calldata cosmosAddress,
+        address destination
+    ) internal pure returns (string memory) {
+        return string(abi.encodePacked(
+            "Claim airdrop for ",
+            cosmosAddress,
+            " to ",
+            _addressToString(destination)
+        ));
+    }
+
+    /// @dev Converts address to lowercase hex string
+    function _addressToString(address addr) internal pure returns (string memory) {
+        bytes memory alphabet = "0123456789abcdef";
+        bytes memory data = abi.encodePacked(addr);
+        bytes memory str = new bytes(42);
+        str[0] = "0";
+        str[1] = "x";
+        for (uint256 i = 0; i < 20; i++) {
+            str[2 + i * 2] = alphabet[uint8(data[i] >> 4)];
+            str[3 + i * 2] = alphabet[uint8(data[i] & 0x0f)];
+        }
+        return string(str);
+    }
+
+    /// @dev Converts string to lowercase
+    function _toLowerCase(string memory str) internal pure returns (string memory) {
+        bytes memory bStr = bytes(str);
+        for (uint256 i = 0; i < bStr.length; i++) {
+            if (bStr[i] >= 0x41 && bStr[i] <= 0x5A) {
+                bStr[i] = bytes1(uint8(bStr[i]) + 32);
+            }
+        }
+        return string(bStr);
+    }
+
+    /// @notice Updates the merkle root (admin only)
+    /// @param _merkleRoot New merkle root
+    function setMerkleRoot(bytes32 _merkleRoot) external onlyOwner {
+        bytes32 oldRoot = merkleRoot;
+        merkleRoot = _merkleRoot;
+        emit MerkleRootUpdated(oldRoot, _merkleRoot);
+    }
+
+    /// @notice Pauses all claims (admin only)
+    function pause() external onlyOwner {
+        _pause();
+    }
+
+    /// @notice Resumes claims after pause (admin only)
+    function unpause() external onlyOwner {
+        _unpause();
+    }
+}

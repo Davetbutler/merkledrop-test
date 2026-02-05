@@ -25,32 +25,11 @@ services:
       anvil:
         condition: service_healthy
 
-  backend:
-    image: ${BACKEND_IMAGE:-ghcr.io/01builders/nillion-merkledrop-backend:latest}
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "3001:3001"
-    environment:
-      - PORT=3001
-      - CHAIN_ID=${CHAIN_ID:-31337}
-      - AUTHORIZATION_TTL=${AUTHORIZATION_TTL:-300}
-    volumes:
-      - ./merkle-output.json:/app/merkle-output.json:ro
-      - ./backend:/app/config:ro
-    depends_on:
-      init:
-        condition: service_completed_successfully
-    restart: unless-stopped
-
   frontend:
     image: ${FRONTEND_IMAGE:-ghcr.io/01builders/nillion-merkledrop-frontend:latest}
     build:
       context: ./frontend
       dockerfile: Dockerfile
-      args:
-        - NEXT_PUBLIC_BACKEND_URL=${NEXT_PUBLIC_BACKEND_URL:-http://localhost:3001}
     ports:
       - "3000:3000"
     volumes:
@@ -59,6 +38,4 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-      backend:
-        condition: service_started
     restart: unless-stopped
