@@ -34,7 +34,7 @@ interface AuthorizationResponse {
   proof: string[];
 }
 
-type ClaimStep = "connect-keplr" | "check-eligibility" | "connect-evm" | "authorize" | "claim" | "success";
+type ClaimStep = "connect-keplr" | "check-eligibility" | "connect-evm" | "authorize" | "claim" | "success" | "already-claimed";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:3001";
 
@@ -52,7 +52,7 @@ export function ClaimForm() {
 
   const { writeContract, isPending: isClaimPending, isSuccess, isError, error: claimError } = useWriteContract();
 
-  const { data: isClaimed, refetch: refetchClaimed } = useReadContract({
+  const { data: isClaimed, refetch: refetchClaimed, isLoading: isClaimedLoading } = useReadContract({
     address: deployment?.merkleDrop as Hex,
     abi: MERKLE_DROP_ABI,
     functionName: "claimed",
@@ -68,6 +68,9 @@ export function ClaimForm() {
       .catch((e) => setError(`Failed to load deployment: ${e.message}`));
   }, []);
 
+  // check if claimed status is still loading (query enabled but no result yet)
+  const claimedStatusPending = eligibility?.eligible && isClaimed === undefined;
+
   // update step based on state
   useEffect(() => {
     if (!cosmosAddress) {
@@ -76,14 +79,18 @@ export function ClaimForm() {
       setStep("check-eligibility");
     } else if (!eligibility.eligible) {
       setStep("connect-keplr");
-    } else if (!evmConnected) {
+    } else if (claimedStatusPending) {
+      setStep("check-eligibility"); // wait while checking claimed status
+    } else if (isClaimed) {
+      setStep("already-claimed");
+    } else if (isClaimed === false && !evmConnected) {
       setStep("connect-evm");
-    } else if (!authorization) {
+    } else if (isClaimed === false && !authorization) {
       setStep("authorize");
-    } else {
+    } else if (isClaimed === false && authorization) {
       setStep("claim");
     }
-  }, [cosmosAddress, eligibility, evmConnected, authorization]);
+  }, [cosmosAddress, eligibility, evmConnected, authorization, isClaimed, claimedStatusPending]);
 
   useEffect(() => {
     if (isSuccess) {
@@ -95,6 +102,13 @@ export function ClaimForm() {
       setError(`Claim failed: ${claimError?.message}`);
     }
   }, [isSuccess, isError, claimError, refetchClaimed]);
+
+  // clear authorization if already claimed
+  useEffect(() => {
+    if (isClaimed && authorization) {
+      setAuthorization(null);
+    }
+  }, [isClaimed, authorization]);
 
   const handleConnectKeplr = useCallback(async () => {
     setError("");
@@ -144,7 +158,7 @@ export function ClaimForm() {
   }, [cosmosAddress, eligibility, checkEligibility]);
 
   const handleAuthorize = useCallback(async () => {
-    if (!cosmosAddress || !evmAddress || !eligibility?.eligible) return;
+    if (!cosmosAddress || !evmAddress || !eligibility?.eligible || isClaimed || claimedStatusPending) return;
 
     setError("");
     setStatus("Please sign with Keplr to authorize...");
@@ -178,7 +192,7 @@ export function ClaimForm() {
       setError(`Authorization failed: ${e instanceof Error ? e.message : "Unknown error"}`);
       setStatus("");
     }
-  }, [cosmosAddress, evmAddress, eligibility]);
+  }, [cosmosAddress, evmAddress, eligibility, isClaimed, claimedStatusPending]);
 
   const handleClaim = useCallback(async () => {
     if (!deployment || !authorization || !evmAddress) return;
@@ -305,10 +319,10 @@ export function ClaimForm() {
         {step === "authorize" && (
           <button
             onClick={handleAuthorize}
-            disabled={!evmAddress}
+            disabled={!evmAddress || isClaimed || claimedStatusPending}
             className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50"
           >
-            Authorize with Keplr
+            {claimedStatusPending ? "Checking status..." : "Authorize with Keplr"}
           </button>
         )}
 
@@ -325,6 +339,13 @@ export function ClaimForm() {
         {step === "success" && (
           <div className="bg-emerald-500/20 border border-emerald-500/30 rounded p-4 text-center">
             <span className="text-emerald-300 text-lg">Claim Successful!</span>
+          </div>
+        )}
+
+        {step === "already-claimed" && (
+          <div className="bg-white/10 border border-white/20 rounded p-4 text-center">
+            <span className="text-white/70 text-lg">Already Claimed</span>
+            <p className="text-white/50 text-sm mt-2">This allocation has already been claimed.</p>
           </div>
         )}
       </div>
