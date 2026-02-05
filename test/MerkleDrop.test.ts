@@ -366,6 +366,177 @@ describe("MerkleDrop", function () {
         )
       ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
     });
+
+    it("should allow deployment with any token address", async function () {
+      // note: contract doesn't validate token address at deployment
+      // a zero/invalid token would cause claims to fail when mint is called
+      const merkleDropFactory = await ethers.getContractFactory("MerkleDrop");
+      const drop = await merkleDropFactory.deploy(
+        ethers.ZeroAddress,
+        merkleRoot,
+        backendSigner.address
+      );
+      await drop.waitForDeployment();
+      expect(await drop.token()).to.equal(ethers.ZeroAddress);
+    });
+  });
+
+  describe("claim edge cases", function () {
+    it("should accept claim at exact deadline", async function () {
+      const proof = tree.getProof(testIndex);
+      const destination = claimer.address;
+
+      // get current block timestamp
+      const block = await ethers.provider.getBlock("latest");
+      const currentTimestamp = block!.timestamp;
+      const deadline = currentTimestamp + 10;
+
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
+
+      // mine a block to advance time to the deadline
+      await ethers.provider.send("evm_setNextBlockTimestamp", [deadline]);
+
+      await expect(
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          signature,
+          deadline
+        )
+      ).to.emit(merkleDrop, "Claimed");
+    });
+
+    it("should allow claiming different indices", async function () {
+      const index1 = 1;
+      const cosmosAddress1 = "nillion1abc";
+      const cosmosAddressHash1 = ethers.keccak256(ethers.toUtf8Bytes(cosmosAddress1));
+      const amount1 = "500000000";
+
+      const proof1 = tree.getProof(index1);
+      const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
+
+      const signature1 = await signAuthorization(
+        backendSigner,
+        index1,
+        cosmosAddressHash1,
+        amount1,
+        destination,
+        deadline
+      );
+
+      await expect(
+        merkleDrop.claim(
+          index1,
+          cosmosAddressHash1,
+          amount1,
+          proof1,
+          destination,
+          signature1,
+          deadline
+        )
+      ).to.emit(merkleDrop, "Claimed");
+
+      expect(await merkleDrop.claimed(index1)).to.be.true;
+      expect(await token.balanceOf(destination)).to.equal(amount1);
+    });
+
+    it("should fail when minter role is revoked", async function () {
+      // revoke minter role from merkleDrop
+      await token.setMinter(await merkleDrop.getAddress(), false);
+
+      const proof = tree.getProof(testIndex);
+      const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
+
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
+
+      await expect(
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          signature,
+          deadline
+        )
+      ).to.be.revertedWithCustomError(token, "NotMinter");
+    });
+
+    it("should emit Claimed event with correct parameters", async function () {
+      const proof = tree.getProof(testIndex);
+      const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
+
+      const signature = await signAuthorization(
+        backendSigner,
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        destination,
+        deadline
+      );
+
+      const tx = await merkleDrop.claim(
+        testIndex,
+        testCosmosAddressHash,
+        testAmount,
+        proof,
+        destination,
+        signature,
+        deadline
+      );
+
+      const receipt = await tx.wait();
+      const event = receipt?.logs.find(
+        (log) => merkleDrop.interface.parseLog(log as any)?.name === "Claimed"
+      );
+
+      expect(event).to.not.be.undefined;
+      const parsedEvent = merkleDrop.interface.parseLog(event as any);
+      expect(parsedEvent?.args[0]).to.equal(testIndex); // index
+      expect(parsedEvent?.args[1]).to.equal(destination); // destination
+      expect(parsedEvent?.args[2]).to.equal(testAmount); // amount
+    });
+
+    it("should reject malformed signature", async function () {
+      const proof = tree.getProof(testIndex);
+      const destination = claimer.address;
+      const deadline = Math.floor(Date.now() / 1000) + 300;
+
+      // create an invalid signature (wrong length)
+      const badSignature = "0x" + "00".repeat(64);
+
+      await expect(
+        merkleDrop.claim(
+          testIndex,
+          testCosmosAddressHash,
+          testAmount,
+          proof,
+          destination,
+          badSignature,
+          deadline
+        )
+      ).to.be.reverted;
+    });
   });
 });
 
@@ -416,5 +587,39 @@ describe("NILToken", function () {
     await expect(
       token.connect(user).setMinter(minter.address, true)
     ).to.be.revertedWithCustomError(token, "OwnableUnauthorizedAccount");
+  });
+
+  it("should allow revoking minter role", async function () {
+    await token.setMinter(minter.address, true);
+    expect(await token.minters(minter.address)).to.be.true;
+
+    await expect(token.setMinter(minter.address, false))
+      .to.emit(token, "MinterUpdated")
+      .withArgs(minter.address, false);
+
+    expect(await token.minters(minter.address)).to.be.false;
+  });
+
+  it("should reject mint from revoked minter", async function () {
+    await token.setMinter(minter.address, true);
+    await token.setMinter(minter.address, false);
+
+    const amount = ethers.parseEther("100");
+    await expect(
+      token.connect(minter).mint(user.address, amount)
+    ).to.be.revertedWithCustomError(token, "NotMinter");
+  });
+
+  it("should allow multiple minters", async function () {
+    const [, minter1, minter2, recipient] = await ethers.getSigners();
+
+    await token.setMinter(minter1.address, true);
+    await token.setMinter(minter2.address, true);
+
+    const amount = ethers.parseEther("50");
+    await token.connect(minter1).mint(recipient.address, amount);
+    await token.connect(minter2).mint(recipient.address, amount);
+
+    expect(await token.balanceOf(recipient.address)).to.equal(amount * 2n);
   });
 });

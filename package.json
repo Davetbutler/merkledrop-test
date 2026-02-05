@@ -6,6 +6,8 @@
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
+    "test:backend": "cd backend && npm test",
+    "test:all": "npm test && npm run test:backend",
     "clean": "hardhat clean && npm run clean:generated",
     "clean:hardhat": "hardhat clean",
     "clean:generated": "rm -f deployment.json merkle-output.json backend/.env",
