@@ -172,7 +172,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   }, [cosmosAddress, eligibility, checkEligibility]);
 
   const handleAuthorize = useCallback(async () => {
-    if (!cosmosAddress || !evmAddress || !eligibility?.eligible || isClaimed || claimedStatusPending) return;
+    if (!cosmosAddress || !evmAddress || !deployment || !eligibility?.eligible || isClaimed || claimedStatusPending) return;
 
     setError("");
     setStatus("Please sign with Keplr to authorize...");
