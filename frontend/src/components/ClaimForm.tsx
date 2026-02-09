@@ -123,6 +123,11 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     }
   }, [isSuccess, isError, claimError, refetchClaimed, claimSucceeded]);
 
+  // clear authorization if the EVM address changes, since the signature is bound to the destination
+  useEffect(() => {
+    setAuthorization(null);
+  }, [evmAddress]);
+
 
   const handleConnectKeplr = useCallback(async () => {
     setError("");
