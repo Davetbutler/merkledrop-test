@@ -178,7 +178,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     setStatus("Please sign with Keplr to authorize...");
 
     try {
-      const message = `Authorize claim for ${cosmosAddress} to ${evmAddress}`;
+      const message = `Authorize claim for ${cosmosAddress} to ${evmAddress} on ${deployment.merkleDrop} (chain ${chainId})`;
       const { signature, pubkey } = await signWithKeplr(cosmosAddress, message);
 
       setStatus("Getting authorization from backend...");
@@ -329,7 +329,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
           <div className="flex justify-between">
             <span className="text-sm text-white/50">Amount</span>
             <span className="text-sm text-white font-mono">
-              {(parseInt(eligibility.amount || "0") / 1e6).toLocaleString()} NIL
+              {(Number(BigInt(eligibility.amount || "0") / BigInt(1e6))).toLocaleString()} NIL
             </span>
           </div>
 

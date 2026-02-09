@@ -36,6 +36,7 @@ services:
       - PORT=3001
       - CHAIN_ID=${CHAIN_ID:-31337}
       - AUTHORIZATION_TTL=${AUTHORIZATION_TTL:-300}
+      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:3000}
     volumes:
       - ./merkle-output.json:/app/merkle-output.json:ro
       - ./backend:/app/config:ro

@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 import cors from "cors";
+import rateLimit from "express-rate-limit";
 import dotenv from "dotenv";
 import { existsSync } from "fs";
 import { join } from "path";
@@ -71,20 +72,23 @@ console.log("\n=== Startup checks passed ===\n");
 const app = express();
 const port = process.env.PORT || 3001;
 
-app.use(cors());
-app.use(express.json());
+app.use(cors({ origin: process.env.CORS_ORIGIN || "http://localhost:3000" }));
+app.use(express.json({ limit: "10kb" }));
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 // routes
-app.use("/api/eligibility", eligibilityRouter);
-app.use("/api/authorize", authorizeRouter);
+app.use("/api/eligibility", apiLimiter, eligibilityRouter);
+app.use("/api/authorize", apiLimiter, authorizeRouter);
 
 // health check
 app.get("/health", (_req: Request, res: Response) => {
-  res.json({
-    status: "ok",
-    signerAddress: getSignerAddress(),
-    merkleRoot: getMerkleRoot(),
-  });
+  res.json({ status: "ok" });
 });
 
 app.listen(port, () => {

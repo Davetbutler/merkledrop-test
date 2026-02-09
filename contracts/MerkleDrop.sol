@@ -8,6 +8,8 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {NILToken} from "./NILToken.sol";
 
+// TODO: before live deployment — contract currently calls token.mint(). if using existing ERC20
+// at 0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47, switch to transfer-from-balance pattern.
 contract MerkleDrop is Ownable, Pausable {
     NILToken public immutable token;
     bytes32 public merkleRoot;
@@ -28,6 +30,7 @@ contract MerkleDrop is Ownable, Pausable {
     /// @param _token Address of the NIL token contract that will be minted on claims
     /// @param _merkleRoot Root of the merkle tree containing all valid claims (index, cosmosAddressHash, amount)
     /// @param _trustedSigner Address of the backend signer that authorizes claims
+    // TODO: before live deployment — validate _token != address(0), validate _merkleRoot != bytes32(0)
     constructor(address _token, bytes32 _merkleRoot, address _trustedSigner) Ownable(msg.sender) {
         if (_trustedSigner == address(0)) revert ZeroAddress();
         token = NILToken(_token);
@@ -132,6 +135,9 @@ contract MerkleDrop is Ownable, Pausable {
     /// @notice Updates the merkle root (admin only)
     /// @dev Use with caution - changing the root invalidates all existing proofs
     /// @param _merkleRoot New merkle root
+    // TODO: before live deployment — consider removing this function or adding a timelock.
+    // changing root invalidates all proofs and interacts badly with claimed mapping
+    // (old indices stay blocked).
     function setMerkleRoot(bytes32 _merkleRoot) external onlyOwner {
         bytes32 oldRoot = merkleRoot;
         merkleRoot = _merkleRoot;
@@ -140,6 +146,7 @@ contract MerkleDrop is Ownable, Pausable {
 
     /// @notice Updates the trusted signer address (admin only)
     /// @param _trustedSigner New trusted signer address
+    // TODO: before live deployment — consider removing or timelocking. use a multi-sig as owner.
     function setTrustedSigner(address _trustedSigner) external onlyOwner {
         if (_trustedSigner == address(0)) revert ZeroAddress();
         address oldSigner = trustedSigner;

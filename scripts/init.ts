@@ -87,9 +87,8 @@ async function main() {
   writeFileSync("deployment.json", JSON.stringify(deployment, null, 2));
   console.log("Written: deployment.json");
 
-  // step 5: output backend .env
+  // step 5: write backend .env
   console.log("\n--- Backend .env Configuration ---");
-  console.log(`BACKEND_PRIVATE_KEY=${signerPrivateKey}`);
   console.log(`MERKLE_DROP_ADDRESS=${merkleDropAddress}`);
   console.log(`CHAIN_ID=${chainId}`);
 

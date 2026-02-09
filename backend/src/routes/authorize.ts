@@ -50,7 +50,7 @@ router.post("/", async (req: Request, res: Response) => {
     }
 
     // construct and verify the message that was signed
-    const message = `Authorize claim for ${cosmosAddress} to ${destination}`;
+    const message = `Authorize claim for ${cosmosAddress} to ${destination} on ${contractAddress} (chain ${chainId})`;
     const valid = await verifyAdr036Signature(cosmosAddress, message, signature, pubkey);
 
     if (!valid) {
