@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useWriteContract, useReadContract, useChainId } from "wagmi";
+import { useWriteContract, useReadContract, useChainId, useSwitchChain } from "wagmi";
 import { Hex, toHex } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
 import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "../lib/keplr";
@@ -36,6 +36,24 @@ interface ClaimData {
 
 type ClaimStep = "connect-keplr" | "check-eligibility" | "connect-evm" | "sign" | "claim" | "success" | "already-claimed";
 
+const REVERT_REASONS: Record<string, string> = {
+  InvalidProof: "The merkle proof is invalid. Please try again or contact support.",
+  InvalidSignature: "The Keplr signature could not be verified on-chain. Please sign again.",
+  PubkeyAddressMismatch: "The public key does not match the Cosmos address. Please reconnect Keplr.",
+  AlreadyClaimed: "This allocation has already been claimed.",
+  InvalidPubkeyLength: "Invalid public key format. Please reconnect Keplr and try again.",
+  InvalidSignatureLength: "Invalid signature format. Please sign again with Keplr.",
+};
+
+function parseRevertReason(errorMessage: string): string {
+  for (const [reason, friendly] of Object.entries(REVERT_REASONS)) {
+    if (errorMessage.includes(reason)) {
+      return friendly;
+    }
+  }
+  return errorMessage;
+}
+
 interface ClaimFormProps {
   evmAddress?: string;
   evmConnected: boolean;
@@ -45,6 +63,7 @@ interface ClaimFormProps {
 
 export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnectEvm }: ClaimFormProps) {
   const chainId = useChainId();
+  const { switchChain } = useSwitchChain();
 
   const [deployment, setDeployment] = useState<Deployment | null>(null);
   const [merkleData, setMerkleData] = useState<MerkleData | null>(null);
@@ -82,6 +101,9 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   // check if claimed status is still loading
   const claimedStatusPending = eligibility && (isClaimed === undefined || isClaimedLoading);
 
+  const expectedChainId = deployment ? parseInt(deployment.chainId) : undefined;
+  const isWrongNetwork = evmConnected && expectedChainId !== undefined && chainId !== expectedChainId;
+
   // update step based on state
   useEffect(() => {
     if (claimSucceeded) {
@@ -118,8 +140,8 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
       setClaimData(null);
       refetchClaimed();
     }
-    if (isError) {
-      setError(`Claim failed: ${claimError?.message}`);
+    if (isError && claimError?.message) {
+      setError(parseRevertReason(claimError.message));
     }
   }, [isSuccess, isError, claimError, refetchClaimed, claimSucceeded]);
 
@@ -158,7 +180,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   }, [keplrConnection, merkleData, eligibility]);
 
   const handleSign = useCallback(async () => {
-    if (!keplrConnection || !evmAddress || !eligibility || isClaimed === true || claimedStatusPending) return;
+    if (!keplrConnection || !evmAddress || !eligibility || !deployment || isClaimed === true || claimedStatusPending) return;
 
     setError("");
     setStatus("Please sign with Keplr to authorize the claim...");
@@ -233,7 +255,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
 
       {/* Step Progress */}
       <div className="flex items-center justify-between text-xs">
-        {["Keplr", "Eligibility", "MetaMask", "Sign", "Claim"].map((label, i) => {
+        {["Keplr", "Eligibility", "Wallet", "Sign", "Claim"].map((label, i) => {
           const steps: ClaimStep[] = ["connect-keplr", "check-eligibility", "connect-evm", "sign", "claim"];
           const currentIndex = steps.indexOf(step);
           const isActive = i === currentIndex;
@@ -321,6 +343,21 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
         </div>
       )}
 
+      {/* Network Mismatch Warning */}
+      {isWrongNetwork && expectedChainId !== undefined && (
+        <div className="bg-amber-500/20 border border-amber-500/30 rounded p-4 space-y-3">
+          <p className="text-amber-300 text-sm">
+            Wrong network. Please switch to chain {expectedChainId} to continue.
+          </p>
+          <button
+            onClick={() => switchChain({ chainId: expectedChainId })}
+            className="w-full px-4 py-3 bg-amber-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-amber-500 transition-all"
+          >
+            Switch Network
+          </button>
+        </div>
+      )}
+
       {/* Action Buttons */}
       <div className="space-y-3">
         {step === "connect-keplr" && (
@@ -351,14 +388,14 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
             onClick={onConnectEvm}
             className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all"
           >
-            Connect MetaMask
+            Connect Wallet
           </button>
         )}
 
         {step === "sign" && (
           <button
             onClick={handleSign}
-            disabled={!evmAddress || isClaimed === true || !!claimedStatusPending}
+            disabled={!evmAddress || isClaimed === true || !!claimedStatusPending || isWrongNetwork}
             className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50"
           >
             {claimedStatusPending ? "Checking status..." : "Sign with Keplr"}
@@ -368,7 +405,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
         {step === "claim" && (
           <button
             onClick={handleClaim}
-            disabled={isClaimPending || isClaimed === true}
+            disabled={isClaimPending || isClaimed === true || isWrongNetwork}
             className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isClaimPending ? "Claiming..." : isClaimed ? "Already Claimed" : "Claim Tokens"}
