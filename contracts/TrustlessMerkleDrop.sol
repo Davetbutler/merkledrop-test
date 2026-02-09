@@ -14,12 +14,11 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
     using CosmosVerifier for bytes;
 
     NILToken public immutable token;
-    bytes32 public merkleRoot;
+    bytes32 public immutable merkleRoot;
     string public bech32Prefix;
     mapping(uint256 => bool) public claimed;
 
     event Claimed(uint256 indexed index, address indexed destination, string cosmosAddress, uint256 amount);
-    event MerkleRootUpdated(bytes32 oldRoot, bytes32 newRoot);
 
     error AlreadyClaimed(uint256 index);
     error InvalidProof();
@@ -27,6 +26,9 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
     error PubkeyAddressMismatch();
     error InvalidPubkeyLength();
     error InvalidSignatureLength();
+    error ZeroAddress();
+    error ZeroMerkleRoot();
+    error EmptyPrefix();
 
     /// @notice Initializes the TrustlessMerkleDrop contract
     /// @param _token Address of the NIL token contract that will be minted on claims
@@ -37,6 +39,9 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
         bytes32 _merkleRoot,
         string memory _bech32Prefix
     ) Ownable(msg.sender) {
+        if (_token == address(0)) revert ZeroAddress();
+        if (_merkleRoot == bytes32(0)) revert ZeroMerkleRoot();
+        if (bytes(_bech32Prefix).length == 0) revert EmptyPrefix();
         token = NILToken(_token);
         merkleRoot = _merkleRoot;
         bech32Prefix = _bech32Prefix;
@@ -138,12 +143,17 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
     function _buildClaimMessage(
         string calldata cosmosAddress,
         address destination
-    ) internal pure returns (string memory) {
+    ) internal view returns (string memory) {
         return string(abi.encodePacked(
             "Claim airdrop for ",
             cosmosAddress,
             " to ",
-            _addressToString(destination)
+            _addressToString(destination),
+            " on ",
+            _addressToString(address(this)),
+            " (chain ",
+            _uint256ToString(block.chainid),
+            ")"
         ));
     }
 
@@ -172,12 +182,22 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
         return string(bStr);
     }
 
-    /// @notice Updates the merkle root (admin only)
-    /// @param _merkleRoot New merkle root
-    function setMerkleRoot(bytes32 _merkleRoot) external onlyOwner {
-        bytes32 oldRoot = merkleRoot;
-        merkleRoot = _merkleRoot;
-        emit MerkleRootUpdated(oldRoot, _merkleRoot);
+    /// @dev Converts uint256 to decimal string
+    function _uint256ToString(uint256 value) internal pure returns (string memory) {
+        if (value == 0) return "0";
+        uint256 temp = value;
+        uint256 digits;
+        while (temp != 0) {
+            digits++;
+            temp /= 10;
+        }
+        bytes memory buffer = new bytes(digits);
+        while (value != 0) {
+            digits--;
+            buffer[digits] = bytes1(uint8(48 + (value % 10)));
+            value /= 10;
+        }
+        return string(buffer);
     }
 
     /// @notice Pauses all claims (admin only)

@@ -116,8 +116,13 @@ export async function signAdr036Message(
 }
 
 /// builds the claim message that must be signed
-export function buildClaimMessage(cosmosAddress: string, destination: string): string {
-  return `Claim airdrop for ${cosmosAddress} to ${destination.toLowerCase()}`;
+export function buildClaimMessage(
+  cosmosAddress: string,
+  destination: string,
+  contractAddress: string,
+  chainId: number | bigint,
+): string {
+  return `Claim airdrop for ${cosmosAddress} to ${destination.toLowerCase()} on ${contractAddress.toLowerCase()} (chain ${chainId})`;
 }
 
 /// converts bytes to hex string

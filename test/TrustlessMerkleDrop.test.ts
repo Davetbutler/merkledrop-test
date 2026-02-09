@@ -21,6 +21,8 @@ describe("TrustlessMerkleDrop", function () {
 
   let testKeyPair: CosmosKeyPair;
   let testCosmosAddressHash: string;
+  let merkleDropAddress: string;
+  let networkChainId: bigint;
   const testAmount = "1000000000";
   const testIndex = 0;
   const bech32Prefix = "nillion";
@@ -55,8 +57,10 @@ describe("TrustlessMerkleDrop", function () {
       bech32Prefix
     )) as unknown as TrustlessMerkleDrop;
     await merkleDrop.waitForDeployment();
+    merkleDropAddress = await merkleDrop.getAddress();
+    networkChainId = (await ethers.provider.getNetwork()).chainId;
 
-    await token.setMinter(await merkleDrop.getAddress(), true);
+    await token.setMinter(merkleDropAddress, true);
   });
 
   describe("claim", function () {
@@ -65,7 +69,7 @@ describe("TrustlessMerkleDrop", function () {
       const destination = claimer.address;
 
       // build and sign the claim message
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       expect(await token.balanceOf(destination)).to.equal(0);
@@ -92,7 +96,7 @@ describe("TrustlessMerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       await merkleDrop.claim(
@@ -122,7 +126,7 @@ describe("TrustlessMerkleDrop", function () {
       const badProof = [ethers.ZeroHash];
       const destination = claimer.address;
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       await expect(
@@ -143,7 +147,7 @@ describe("TrustlessMerkleDrop", function () {
       const destination = claimer.address;
       const wrongAmount = "9999999999";
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       await expect(
@@ -167,7 +171,7 @@ describe("TrustlessMerkleDrop", function () {
       const differentKeyPair = generateCosmosKeyPair();
 
       // use the test keypair's address but different pubkey
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature } = await signAdr036Message(differentKeyPair, message);
 
       await expect(
@@ -189,7 +193,7 @@ describe("TrustlessMerkleDrop", function () {
 
       // sign with a different keypair
       const differentKeyPair = generateCosmosKeyPair();
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature } = await signAdr036Message(differentKeyPair, message);
 
       await expect(
@@ -211,7 +215,7 @@ describe("TrustlessMerkleDrop", function () {
       const attackerDestination = owner.address;
 
       // sign for the claimer's address
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, signedDestination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, signedDestination, merkleDropAddress, networkChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       // try to claim to attacker's address
@@ -234,7 +238,7 @@ describe("TrustlessMerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       await expect(
@@ -254,7 +258,7 @@ describe("TrustlessMerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature } = await signAdr036Message(testKeyPair, message);
 
       // use invalid pubkey length (32 bytes instead of 33)
@@ -277,7 +281,7 @@ describe("TrustlessMerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { pubkey } = await signAdr036Message(testKeyPair, message);
 
       // use invalid signature length (63 bytes instead of 64)
@@ -297,23 +301,34 @@ describe("TrustlessMerkleDrop", function () {
     });
   });
 
-  describe("admin", function () {
-    it("should allow owner to update merkle root", async function () {
-      const newRoot = ethers.keccak256(ethers.toUtf8Bytes("new root"));
-      await expect(merkleDrop.setMerkleRoot(newRoot))
-        .to.emit(merkleDrop, "MerkleRootUpdated")
-        .withArgs(merkleRoot, newRoot);
-
-      expect(await merkleDrop.merkleRoot()).to.equal(newRoot);
-    });
-
-    it("should reject non-owner updating merkle root", async function () {
-      const newRoot = ethers.keccak256(ethers.toUtf8Bytes("new root"));
+  describe("constructor validation", function () {
+    it("should reject zero token address", async function () {
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
       await expect(
-        merkleDrop.connect(claimer).setMerkleRoot(newRoot)
-      ).to.be.revertedWithCustomError(merkleDrop, "OwnableUnauthorizedAccount");
+        merkleDropFactory.deploy(ethers.ZeroAddress, merkleRoot, bech32Prefix)
+      ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
     });
 
+    it("should reject zero merkle root", async function () {
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+      await expect(
+        merkleDropFactory.deploy(await token.getAddress(), ethers.ZeroHash, bech32Prefix)
+      ).to.be.revertedWithCustomError(merkleDrop, "ZeroMerkleRoot");
+    });
+
+    it("should reject empty bech32 prefix", async function () {
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+      await expect(
+        merkleDropFactory.deploy(await token.getAddress(), merkleRoot, "")
+      ).to.be.revertedWithCustomError(merkleDrop, "EmptyPrefix");
+    });
+
+    it("should set immutable merkle root", async function () {
+      expect(await merkleDrop.merkleRoot()).to.equal(merkleRoot);
+    });
+  });
+
+  describe("admin", function () {
     it("should allow owner to pause and unpause", async function () {
       await merkleDrop.pause();
       expect(await merkleDrop.paused()).to.be.true;
@@ -329,7 +344,7 @@ describe("TrustlessMerkleDrop", function () {
       const proof0 = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      const message0 = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message0 = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature: sig0, pubkey: pub0 } = await signAdr036Message(testKeyPair, message0);
 
       await merkleDrop.claim(
@@ -352,7 +367,7 @@ describe("TrustlessMerkleDrop", function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       await expect(

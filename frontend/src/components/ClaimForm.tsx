@@ -165,7 +165,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
 
     try {
       // build the claim message (must match contract's _buildClaimMessage)
-      const message = `Claim airdrop for ${keplrConnection.address} to ${evmAddress.toLowerCase()}`;
+      const message = `Claim airdrop for ${keplrConnection.address} to ${evmAddress.toLowerCase()} on ${deployment.merkleDrop.toLowerCase()} (chain ${chainId})`;
       const { signature } = await signWithKeplr(keplrConnection.address, message);
 
       // decode base64 signature to bytes then to hex
