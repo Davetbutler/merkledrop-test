@@ -13,11 +13,6 @@ interface Deployment {
   chainId: string;
 }
 
-interface MerkleData {
-  root: string;
-  proofs: ClaimProof[];
-}
-
 interface ClaimProof {
   index: number;
   cosmosAddress: string;
@@ -66,7 +61,6 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   const { switchChain } = useSwitchChain();
 
   const [deployment, setDeployment] = useState<Deployment | null>(null);
-  const [merkleData, setMerkleData] = useState<MerkleData | null>(null);
   const [keplrConnection, setKeplrConnection] = useState<KeplrConnection | null>(null);
   const [eligibility, setEligibility] = useState<ClaimProof | null>(null);
   const [claimData, setClaimData] = useState<ClaimData | null>(null);
@@ -85,17 +79,12 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     query: { enabled: !!deployment && eligibility?.index !== undefined },
   });
 
-  // load deployment config and merkle data
+  // load deployment config
   useEffect(() => {
-    Promise.all([
-      fetch("/api/deployment").then((r) => r.json()),
-      fetch("/api/merkle").then((r) => r.json()),
-    ])
-      .then(([dep, merkle]) => {
-        setDeployment(dep);
-        setMerkleData(merkle);
-      })
-      .catch((e) => setError(`Failed to load data: ${e.message}`));
+    fetch("/api/deployment")
+      .then((r) => r.json())
+      .then(setDeployment)
+      .catch((e) => setError(`Failed to load deployment: ${e.message}`));
   }, []);
 
   // check if claimed status is still loading
@@ -167,17 +156,22 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
 
   // check eligibility when keplr connects
   useEffect(() => {
-    if (keplrConnection && merkleData && !eligibility) {
-      const proof = merkleData.proofs.find(
-        (p) => p.cosmosAddress.toLowerCase() === keplrConnection.address.toLowerCase()
-      );
-      if (proof) {
-        setEligibility(proof);
-      } else {
-        setError("This Nillion address is not eligible for the airdrop.");
-      }
-    }
-  }, [keplrConnection, merkleData, eligibility]);
+    if (!keplrConnection || eligibility) return;
+
+    fetch(`/api/merkle?address=${encodeURIComponent(keplrConnection.address)}`)
+      .then((r) => {
+        if (r.status === 404) {
+          setError("This Nillion address is not eligible for the airdrop.");
+          return null;
+        }
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((proof) => {
+        if (proof) setEligibility(proof);
+      })
+      .catch((e) => setError(`Failed to check eligibility: ${e.message}`));
+  }, [keplrConnection, eligibility]);
 
   const handleSign = useCallback(async () => {
     if (!keplrConnection || !evmAddress || !eligibility || !deployment || isClaimed === true || claimedStatusPending) return;
@@ -234,7 +228,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     }
   }, [deployment, claimData, evmAddress, keplrConnection, writeContract]);
 
-  if (!deployment || !merkleData) {
+  if (!deployment) {
     return (
       <div className="bg-indigo-950/60 border border-white/10 rounded-lg p-6">
         <p className="text-white/70">Loading...</p>

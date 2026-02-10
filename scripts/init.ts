@@ -7,6 +7,8 @@ const BECH32_PREFIX = "nillion";
 async function main() {
   console.log("=== Trustless MerkleDrop Initialization ===\n");
 
+  // TODO: verify deployer is the intended address before production deployment.
+  // the deployer becomes the contract owner (can pause/unpause the merkle drop).
   const [deployer] = await ethers.getSigners();
   console.log("Deployer:", deployer.address);
 

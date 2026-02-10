@@ -340,7 +340,6 @@ describe("TrustlessMerkleDrop", function () {
 
   describe("multiple claims", function () {
     it("should allow claiming different indices", async function () {
-      // first claim
       const proof0 = tree.getProof(testIndex);
       const destination = claimer.address;
 
@@ -381,6 +380,82 @@ describe("TrustlessMerkleDrop", function () {
           testKeyPair.cosmosAddress
         )
       ).to.be.revertedWithCustomError(token, "NotMinter");
+    });
+  });
+
+  describe("double-claim prevention", function () {
+    it("should reject re-claim to a different EVM address", async function () {
+      const proof = tree.getProof(testIndex);
+
+      // claim to claimer's address
+      const message1 = buildClaimMessage(testKeyPair.cosmosAddress, claimer.address, merkleDropAddress, networkChainId);
+      const { signature: sig1, pubkey: pub1 } = await signAdr036Message(testKeyPair, message1);
+
+      await merkleDrop.claim(
+        testIndex, testAmount, proof, claimer.address,
+        bytesToHex(pub1), bytesToHex(sig1), testKeyPair.cosmosAddress
+      );
+
+      // re-sign for owner's address and try again
+      const message2 = buildClaimMessage(testKeyPair.cosmosAddress, owner.address, merkleDropAddress, networkChainId);
+      const { signature: sig2, pubkey: pub2 } = await signAdr036Message(testKeyPair, message2);
+
+      await expect(
+        merkleDrop.claim(
+          testIndex, testAmount, proof, owner.address,
+          bytesToHex(pub2), bytesToHex(sig2), testKeyPair.cosmosAddress
+        )
+      ).to.be.revertedWithCustomError(merkleDrop, "AlreadyClaimed");
+    });
+
+    it("should reject claim from different sender after index is claimed", async function () {
+      const proof = tree.getProof(testIndex);
+
+      // owner claims
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, claimer.address, merkleDropAddress, networkChainId);
+      const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
+
+      await merkleDrop.connect(owner).claim(
+        testIndex, testAmount, proof, claimer.address,
+        bytesToHex(pubkey), bytesToHex(signature), testKeyPair.cosmosAddress
+      );
+
+      // claimer tries the same claim from a different tx sender
+      await expect(
+        merkleDrop.connect(claimer).claim(
+          testIndex, testAmount, proof, claimer.address,
+          bytesToHex(pubkey), bytesToHex(signature), testKeyPair.cosmosAddress
+        )
+      ).to.be.revertedWithCustomError(merkleDrop, "AlreadyClaimed");
+    });
+
+    it("should track claimed status correctly across full flow", async function () {
+      const proof = tree.getProof(testIndex);
+      const destination = claimer.address;
+
+      expect(await merkleDrop.claimed(testIndex)).to.be.false;
+
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
+      const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
+
+      await merkleDrop.claim(
+        testIndex, testAmount, proof, destination,
+        bytesToHex(pubkey), bytesToHex(signature), testKeyPair.cosmosAddress
+      );
+
+      expect(await merkleDrop.claimed(testIndex)).to.be.true;
+      expect(await token.balanceOf(destination)).to.equal(testAmount);
+
+      // second attempt with identical args
+      await expect(
+        merkleDrop.claim(
+          testIndex, testAmount, proof, destination,
+          bytesToHex(pubkey), bytesToHex(signature), testKeyPair.cosmosAddress
+        )
+      ).to.be.revertedWithCustomError(merkleDrop, "AlreadyClaimed");
+
+      // balance should not have changed
+      expect(await token.balanceOf(destination)).to.equal(testAmount);
     });
   });
 });
