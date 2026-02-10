@@ -1,42 +1,53 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useWriteContract, useReadContract, useChainId } from "wagmi";
-import { Hex } from "viem";
+import { useWriteContract, useReadContract, useChainId, useSwitchChain } from "wagmi";
+import { Hex, toHex } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
-import { connectKeplr, signWithKeplr, isKeplrInstalled } from "../lib/keplr";
+import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "../lib/keplr";
 
 interface Deployment {
   token: string;
   merkleDrop: string;
   merkleRoot: string;
-  trustedSigner: string;
   chainId: string;
 }
 
-interface EligibilityResponse {
-  eligible: boolean;
-  cosmosAddress?: string;
-  index?: number;
-  amount?: string;
-  cosmosAddressHash?: string;
-}
-
-interface AuthorizationResponse {
-  authorization: {
-    index: number;
-    cosmosAddressHash: string;
-    amount: string;
-    destination: string;
-    deadline: number;
-    signature: string;
-  };
+interface ClaimProof {
+  index: number;
+  cosmosAddress: string;
+  cosmosAddressHash: string;
+  amount: string;
   proof: string[];
 }
 
-type ClaimStep = "connect-keplr" | "check-eligibility" | "connect-evm" | "authorize" | "claim" | "success" | "already-claimed";
+interface ClaimData {
+  index: number;
+  amount: string;
+  proof: string[];
+  pubkey: Uint8Array;
+  signature: string;
+}
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:3001";
+type ClaimStep = "connect-keplr" | "check-eligibility" | "connect-evm" | "sign" | "claim" | "success" | "already-claimed";
+
+const REVERT_REASONS: Record<string, string> = {
+  InvalidProof: "The merkle proof is invalid. Please try again or contact support.",
+  InvalidSignature: "The Keplr signature could not be verified on-chain. Please sign again.",
+  PubkeyAddressMismatch: "The public key does not match the Cosmos address. Please reconnect Keplr.",
+  AlreadyClaimed: "This allocation has already been claimed.",
+  InvalidPubkeyLength: "Invalid public key format. Please reconnect Keplr and try again.",
+  InvalidSignatureLength: "Invalid signature format. Please sign again with Keplr.",
+};
+
+function parseRevertReason(errorMessage: string): string {
+  for (const [reason, friendly] of Object.entries(REVERT_REASONS)) {
+    if (errorMessage.includes(reason)) {
+      return friendly;
+    }
+  }
+  return errorMessage;
+}
 
 interface ClaimFormProps {
   evmAddress?: string;
@@ -47,11 +58,12 @@ interface ClaimFormProps {
 
 export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnectEvm }: ClaimFormProps) {
   const chainId = useChainId();
+  const { switchChain } = useSwitchChain();
 
   const [deployment, setDeployment] = useState<Deployment | null>(null);
-  const [cosmosAddress, setCosmosAddress] = useState<string | null>(null);
-  const [eligibility, setEligibility] = useState<EligibilityResponse | null>(null);
-  const [authorization, setAuthorization] = useState<AuthorizationResponse | null>(null);
+  const [keplrConnection, setKeplrConnection] = useState<KeplrConnection | null>(null);
+  const [eligibility, setEligibility] = useState<ClaimProof | null>(null);
+  const [claimData, setClaimData] = useState<ClaimData | null>(null);
   const [step, setStep] = useState<ClaimStep>("connect-keplr");
   const [status, setStatus] = useState<string>("");
   const [error, setError] = useState<string>("");
@@ -67,7 +79,6 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     query: { enabled: !!deployment && eligibility?.index !== undefined },
   });
 
-
   // load deployment config
   useEffect(() => {
     fetch("/api/deployment")
@@ -76,12 +87,14 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
       .catch((e) => setError(`Failed to load deployment: ${e.message}`));
   }, []);
 
-  // check if claimed status is still loading (query enabled but no result yet)
-  const claimedStatusPending = eligibility?.eligible && (isClaimed === undefined || isClaimedLoading);
+  // check if claimed status is still loading
+  const claimedStatusPending = eligibility && (isClaimed === undefined || isClaimedLoading);
+
+  const expectedChainId = deployment ? parseInt(deployment.chainId) : undefined;
+  const isWrongNetwork = evmConnected && expectedChainId !== undefined && chainId !== expectedChainId;
 
   // update step based on state
   useEffect(() => {
-    // once claimed successfully, stay on success (or already-claimed after refetch)
     if (claimSucceeded) {
       if (isClaimed) {
         setStep("already-claimed");
@@ -91,43 +104,35 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
       return;
     }
 
-    if (!cosmosAddress) {
+    if (!keplrConnection) {
       setStep("connect-keplr");
     } else if (!eligibility) {
       setStep("check-eligibility");
-    } else if (!eligibility.eligible) {
-      setStep("connect-keplr");
     } else if (claimedStatusPending) {
-      setStep("check-eligibility"); // wait while checking claimed status
+      setStep("check-eligibility");
     } else if (isClaimed) {
       setStep("already-claimed");
     } else if (isClaimed === false && !evmConnected) {
       setStep("connect-evm");
-    } else if (isClaimed === false && !authorization) {
-      setStep("authorize");
-    } else if (isClaimed === false && authorization) {
+    } else if (isClaimed === false && !claimData) {
+      setStep("sign");
+    } else if (isClaimed === false && claimData) {
       setStep("claim");
     }
-  }, [cosmosAddress, eligibility, evmConnected, authorization, isClaimed, claimedStatusPending, claimSucceeded]);
+  }, [keplrConnection, eligibility, evmConnected, claimData, isClaimed, claimedStatusPending, claimSucceeded]);
 
   useEffect(() => {
     if (isSuccess && !claimSucceeded) {
       setClaimSucceeded(true);
       setStep("success");
       setStatus("Claim successful!");
-      setAuthorization(null);
+      setClaimData(null);
       refetchClaimed();
     }
-    if (isError) {
-      setError(`Claim failed: ${claimError?.message}`);
+    if (isError && claimError?.message) {
+      setError(parseRevertReason(claimError.message));
     }
   }, [isSuccess, isError, claimError, refetchClaimed, claimSucceeded]);
-
-  // clear authorization if the EVM address changes, since the signature is bound to the destination
-  useEffect(() => {
-    setAuthorization(null);
-  }, [evmAddress]);
-
 
   const handleConnectKeplr = useCallback(async () => {
     setError("");
@@ -140,8 +145,8 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     }
 
     try {
-      const address = await connectKeplr();
-      setCosmosAddress(address);
+      const connection = await connectKeplr();
+      setKeplrConnection(connection);
       setStatus("");
     } catch (e) {
       setError(`Failed to connect Keplr: ${e instanceof Error ? e.message : "Unknown error"}`);
@@ -149,72 +154,55 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     }
   }, []);
 
-  const checkEligibility = useCallback(async () => {
-    if (!cosmosAddress) return;
-
-    setError("");
-    setStatus("Checking eligibility...");
-
-    try {
-      const response = await fetch(`${BACKEND_URL}/api/eligibility/${cosmosAddress}`);
-      const data: EligibilityResponse = await response.json();
-      setEligibility(data);
-      setStatus("");
-
-      if (!data.eligible) {
-        setError("This Nillion address is not eligible for the airdrop.");
-      }
-    } catch (e) {
-      setError(`Failed to check eligibility: ${e instanceof Error ? e.message : "Unknown error"}`);
-      setStatus("");
-    }
-  }, [cosmosAddress]);
-
+  // check eligibility when keplr connects
   useEffect(() => {
-    if (cosmosAddress && !eligibility) {
-      checkEligibility();
-    }
-  }, [cosmosAddress, eligibility, checkEligibility]);
+    if (!keplrConnection || eligibility) return;
 
-  const handleAuthorize = useCallback(async () => {
-    if (!cosmosAddress || !evmAddress || !deployment || !eligibility?.eligible || isClaimed || claimedStatusPending) return;
+    fetch(`/api/merkle?address=${encodeURIComponent(keplrConnection.address)}`)
+      .then((r) => {
+        if (r.status === 404) {
+          setError("This Nillion address is not eligible for the airdrop.");
+          return null;
+        }
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((proof) => {
+        if (proof) setEligibility(proof);
+      })
+      .catch((e) => setError(`Failed to check eligibility: ${e.message}`));
+  }, [keplrConnection, eligibility]);
+
+  const handleSign = useCallback(async () => {
+    if (!keplrConnection || !evmAddress || !eligibility || !deployment || isClaimed === true || claimedStatusPending) return;
 
     setError("");
-    setStatus("Please sign with Keplr to authorize...");
+    setStatus("Please sign with Keplr to authorize the claim...");
 
     try {
-      const message = `Authorize claim for ${cosmosAddress} to ${evmAddress} on ${deployment.merkleDrop} (chain ${chainId})`;
-      const { signature, pubkey } = await signWithKeplr(cosmosAddress, message);
+      // build the claim message (must match contract's _buildClaimMessage)
+      const message = `Claim airdrop for ${keplrConnection.address} to ${evmAddress.toLowerCase()} on ${deployment.merkleDrop.toLowerCase()} (chain ${chainId})`;
+      const { signature } = await signWithKeplr(keplrConnection.address, message);
 
-      setStatus("Getting authorization from backend...");
+      // decode base64 signature to bytes then to hex
+      const sigBytes = Uint8Array.from(atob(signature), (c) => c.charCodeAt(0));
 
-      const response = await fetch(`${BACKEND_URL}/api/authorize`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cosmosAddress,
-          destination: evmAddress,
-          signature,
-          pubkey,
-        }),
+      setClaimData({
+        index: eligibility.index,
+        amount: eligibility.amount,
+        proof: eligibility.proof,
+        pubkey: keplrConnection.pubkey,
+        signature: toHex(sigBytes),
       });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Authorization failed");
-      }
-
-      const data: AuthorizationResponse = await response.json();
-      setAuthorization(data);
       setStatus("");
     } catch (e) {
-      setError(`Authorization failed: ${e instanceof Error ? e.message : "Unknown error"}`);
+      setError(`Signing failed: ${e instanceof Error ? e.message : "Unknown error"}`);
       setStatus("");
     }
-  }, [cosmosAddress, evmAddress, eligibility, isClaimed, claimedStatusPending]);
+  }, [keplrConnection, evmAddress, eligibility, isClaimed, claimedStatusPending]);
 
   const handleClaim = useCallback(async () => {
-    if (!deployment || !authorization || !evmAddress) return;
+    if (!deployment || !claimData || !evmAddress || !keplrConnection) return;
 
     setError("");
     setStatus("Submitting claim transaction...");
@@ -225,20 +213,20 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
         abi: MERKLE_DROP_ABI,
         functionName: "claim",
         args: [
-          BigInt(authorization.authorization.index),
-          authorization.authorization.cosmosAddressHash as Hex,
-          BigInt(authorization.authorization.amount),
-          authorization.proof as Hex[],
+          BigInt(claimData.index),
+          BigInt(claimData.amount),
+          claimData.proof as Hex[],
           evmAddress as Hex,
-          authorization.authorization.signature as Hex,
-          BigInt(authorization.authorization.deadline),
+          toHex(claimData.pubkey),
+          claimData.signature as Hex,
+          keplrConnection.address,
         ],
       });
     } catch (e) {
       setError(`Claim failed: ${e instanceof Error ? e.message : "Unknown error"}`);
       setStatus("");
     }
-  }, [deployment, authorization, evmAddress, writeContract]);
+  }, [deployment, claimData, evmAddress, keplrConnection, writeContract]);
 
   if (!deployment) {
     return (
@@ -261,8 +249,8 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
 
       {/* Step Progress */}
       <div className="flex items-center justify-between text-xs">
-        {["Keplr", "Eligibility", "MetaMask", "Authorize", "Claim"].map((label, i) => {
-          const steps: ClaimStep[] = ["connect-keplr", "check-eligibility", "connect-evm", "authorize", "claim"];
+        {["Keplr", "Eligibility", "Wallet", "Sign", "Claim"].map((label, i) => {
+          const steps: ClaimStep[] = ["connect-keplr", "check-eligibility", "connect-evm", "sign", "claim"];
           const currentIndex = steps.indexOf(step);
           const isActive = i === currentIndex;
           const isComplete = i < currentIndex || step === "success";
@@ -288,17 +276,17 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
       </div>
 
       {/* Cosmos Address */}
-      {cosmosAddress && (
+      {keplrConnection && (
         <div className="bg-indigo-900/30 border border-white/10 rounded p-4 flex items-center justify-between">
           <div>
             <span className="text-sm text-white/50 block mb-1">Nillion Address</span>
-            <p className="font-mono text-sm text-white/80 break-all">{cosmosAddress}</p>
+            <p className="font-mono text-sm text-white/80 break-all">{keplrConnection.address}</p>
           </div>
           <button
             onClick={() => {
-              setCosmosAddress(null);
+              setKeplrConnection(null);
               setEligibility(null);
-              setAuthorization(null);
+              setClaimData(null);
               setClaimSucceeded(false);
             }}
             className="text-sm text-white/50 hover:text-white transition-colors ml-4"
@@ -327,14 +315,14 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
       )}
 
       {/* Eligibility Info */}
-      {eligibility?.eligible && (
+      {eligibility && (
         <div className="bg-indigo-900/30 border border-white/10 rounded p-4 space-y-3">
           <h3 className="text-sm font-medium text-white mb-3">Your Allocation</h3>
 
           <div className="flex justify-between">
             <span className="text-sm text-white/50">Amount</span>
             <span className="text-sm text-white font-mono">
-              {(Number(BigInt(eligibility.amount || "0") / BigInt(1e6))).toLocaleString()} NIL
+              {(parseInt(eligibility.amount || "0") / 1e6).toLocaleString()} NIL
             </span>
           </div>
 
@@ -346,6 +334,21 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
               <span className="text-sm text-emerald-400">Available</span>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Network Mismatch Warning */}
+      {isWrongNetwork && expectedChainId !== undefined && (
+        <div className="bg-amber-500/20 border border-amber-500/30 rounded p-4 space-y-3">
+          <p className="text-amber-300 text-sm">
+            Wrong network. Please switch to chain {expectedChainId} to continue.
+          </p>
+          <button
+            onClick={() => switchChain({ chainId: expectedChainId })}
+            className="w-full px-4 py-3 bg-amber-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-amber-500 transition-all"
+          >
+            Switch Network
+          </button>
         </div>
       )}
 
@@ -379,24 +382,24 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
             onClick={onConnectEvm}
             className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all"
           >
-            Connect MetaMask
+            Connect Wallet
           </button>
         )}
 
-        {step === "authorize" && (
+        {step === "sign" && (
           <button
-            onClick={handleAuthorize}
-            disabled={!evmAddress || isClaimed || claimedStatusPending}
+            onClick={handleSign}
+            disabled={!evmAddress || isClaimed === true || !!claimedStatusPending || isWrongNetwork}
             className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50"
           >
-            {claimedStatusPending ? "Checking status..." : "Authorize with Keplr"}
+            {claimedStatusPending ? "Checking status..." : "Sign with Keplr"}
           </button>
         )}
 
         {step === "claim" && (
           <button
             onClick={handleClaim}
-            disabled={isClaimPending || isClaimed === true}
+            disabled={isClaimPending || isClaimed === true || isWrongNetwork}
             className="w-full px-4 py-3 bg-blue-600 text-white rounded text-sm uppercase tracking-wider font-medium hover:bg-blue-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isClaimPending ? "Claiming..." : isClaimed ? "Already Claimed" : "Claim Tokens"}

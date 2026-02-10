@@ -1,13 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useAccount, useConnect, useDisconnect } from "wagmi";
-import { injected } from "wagmi/connectors";
+import { useAccount, useDisconnect } from "wagmi";
+import { rabbyKit } from "../config/wagmi";
 import { ClaimForm } from "../components/ClaimForm";
 
 export default function Home() {
   const { address, isConnected } = useAccount();
-  const { connect } = useConnect();
   const { disconnect } = useDisconnect();
   const [mounted, setMounted] = useState(false);
 
@@ -49,7 +48,7 @@ export default function Home() {
         <ClaimForm
           evmAddress={address}
           evmConnected={isConnected}
-          onConnectEvm={() => connect({ connector: injected() })}
+          onConnectEvm={() => rabbyKit.open()}
           onDisconnectEvm={() => disconnect()}
         />
       </div>

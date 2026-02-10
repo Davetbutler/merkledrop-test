@@ -1,15 +1,46 @@
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { keccak256, toUtf8Bytes } from "ethers";
-import { writeFileSync } from "fs";
-import { mockSnapshot } from "./mock-snapshot";
-import { MerkleOutput, ClaimProof } from "./types";
+import { readFileSync, writeFileSync } from "fs";
+import { MerkleOutput, ClaimProof, SnapshotEntry } from "./types";
+
+// derived from anvil mnemonic "test test test test test test test test test test test junk"
+// using cosmos derivation path m/44'/118'/0'/0/0
+const TEST_ADDRESS = "nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja";
+const TEST_AMOUNT = "1000000000"; // 1000 NIL
 
 type LeafValue = [number, string, string];
 
-function generateMerkleTree(): MerkleOutput {
-  console.log(`Processing ${mockSnapshot.length} snapshot entries...\n`);
+function parseArgs(): { snapshotPath: string; includeTestAddress: boolean } {
+  let snapshotPath: string | null = null;
+  let includeTestAddress = false;
 
-  const leaves: LeafValue[] = mockSnapshot.map((entry) => {
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg === "--include-test-address") {
+      includeTestAddress = true;
+    } else if (!arg.startsWith("--")) {
+      snapshotPath = arg;
+    }
+  }
+
+  if (!snapshotPath) {
+    console.error("Usage: npx ts-node scripts/generate-merkle-tree.ts <snapshot.json> [--include-test-address]");
+    process.exit(1);
+  }
+
+  return { snapshotPath, includeTestAddress };
+}
+
+function loadSnapshot(snapshotPath: string): SnapshotEntry[] {
+  console.log(`loading snapshot from ${snapshotPath}...`);
+  const raw = readFileSync(snapshotPath, "utf-8");
+  return JSON.parse(raw);
+}
+
+function generateMerkleTree(snapshot: SnapshotEntry[]): MerkleOutput {
+  console.log(`processing ${snapshot.length} snapshot entries...\n`);
+
+  const leaves: LeafValue[] = snapshot.map((entry) => {
     const cosmosAddressHash = keccak256(toUtf8Bytes(entry.cosmosAddress));
     return [entry.index, cosmosAddressHash, entry.amount];
   });
@@ -22,7 +53,7 @@ function generateMerkleTree(): MerkleOutput {
   const proofs: ClaimProof[] = [];
   for (const [i, value] of tree.entries()) {
     const proof = tree.getProof(i);
-    const entry = mockSnapshot[i];
+    const entry = snapshot[i];
 
     proofs.push({
       index: value[0] as number,
@@ -46,7 +77,24 @@ function generateMerkleTree(): MerkleOutput {
   return { root: tree.root, proofs };
 }
 
-const output = generateMerkleTree();
+const { snapshotPath, includeTestAddress } = parseArgs();
+const snapshot = loadSnapshot(snapshotPath);
+
+if (includeTestAddress) {
+  const existing = snapshot.find((e) => e.cosmosAddress === TEST_ADDRESS);
+  if (existing) {
+    console.log(`test address already in snapshot at index ${existing.index}, skipping\n`);
+  } else {
+    snapshot.push({
+      index: snapshot.length,
+      cosmosAddress: TEST_ADDRESS,
+      amount: TEST_AMOUNT,
+    });
+    console.log(`appended test address ${TEST_ADDRESS} (${TEST_AMOUNT} unil)\n`);
+  }
+}
+
+const output = generateMerkleTree(snapshot);
 
 writeFileSync("merkle-output.json", JSON.stringify(output, null, 2));
 

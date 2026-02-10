@@ -1,13 +1,14 @@
+// ABI for TrustlessMerkleDrop contract
 export const MERKLE_DROP_ABI = [
   {
     inputs: [
       { name: "index", type: "uint256" },
-      { name: "cosmosAddressHash", type: "bytes32" },
       { name: "amount", type: "uint256" },
       { name: "proof", type: "bytes32[]" },
       { name: "destination", type: "address" },
-      { name: "backendSignature", type: "bytes" },
-      { name: "deadline", type: "uint256" },
+      { name: "compressedPubkey", type: "bytes" },
+      { name: "signature", type: "bytes" },
+      { name: "cosmosAddress", type: "string" },
     ],
     name: "claim",
     outputs: [],
@@ -22,19 +23,6 @@ export const MERKLE_DROP_ABI = [
     type: "function",
   },
   {
-    inputs: [
-      { name: "index", type: "uint256" },
-      { name: "cosmosAddressHash", type: "bytes32" },
-      { name: "amount", type: "uint256" },
-      { name: "destination", type: "address" },
-      { name: "deadline", type: "uint256" },
-    ],
-    name: "getAuthorizationHash",
-    outputs: [{ name: "", type: "bytes32" }],
-    stateMutability: "view",
-    type: "function",
-  },
-  {
     inputs: [],
     name: "merkleRoot",
     outputs: [{ name: "", type: "bytes32" }],
@@ -43,8 +31,8 @@ export const MERKLE_DROP_ABI = [
   },
   {
     inputs: [],
-    name: "trustedSigner",
-    outputs: [{ name: "", type: "address" }],
+    name: "bech32Prefix",
+    outputs: [{ name: "", type: "string" }],
     stateMutability: "view",
     type: "function",
   },
