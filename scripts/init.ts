@@ -1,8 +1,6 @@
 import { ethers } from "hardhat";
-import { writeFileSync } from "fs";
-import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
-import { keccak256, toUtf8Bytes } from "ethers";
-import { mockSnapshot } from "./mock-snapshot";
+import { readFileSync, writeFileSync } from "fs";
+import { MerkleOutput } from "./types";
 
 const BECH32_PREFIX = "nillion";
 
@@ -12,31 +10,12 @@ async function main() {
   const [deployer] = await ethers.getSigners();
   console.log("Deployer:", deployer.address);
 
-  // step 1: generate merkle tree
+  // step 1: read pre-generated merkle tree
   console.log("\n--- Step 1: Merkle Tree ---");
-  const leaves = mockSnapshot.map((entry) => {
-    const cosmosAddressHash = keccak256(toUtf8Bytes(entry.cosmosAddress));
-    return [entry.index, cosmosAddressHash, entry.amount] as [number, string, string];
-  });
-
-  const tree = StandardMerkleTree.of(leaves, ["uint256", "bytes32", "uint256"]);
-  const merkleRoot = tree.root;
+  const merkleOutput: MerkleOutput = JSON.parse(readFileSync("merkle-output.json", "utf-8"));
+  const merkleRoot = merkleOutput.root;
   console.log("Merkle root:", merkleRoot);
-
-  const proofs = [];
-  for (const [i, value] of tree.entries()) {
-    const entry = mockSnapshot[i];
-    proofs.push({
-      index: value[0],
-      cosmosAddress: entry.cosmosAddress,
-      cosmosAddressHash: value[1],
-      amount: value[2],
-      proof: tree.getProof(i),
-    });
-  }
-
-  writeFileSync("merkle-output.json", JSON.stringify({ root: merkleRoot, proofs }, null, 2));
-  console.log("Written: merkle-output.json");
+  console.log(`Proofs: ${merkleOutput.proofs.length} entries`);
 
   // step 2: deploy contracts
   console.log("\n--- Step 2: Deploy Contracts ---");
