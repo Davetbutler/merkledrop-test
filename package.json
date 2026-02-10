@@ -6,19 +6,12 @@
   "scripts": {
     "compile": "hardhat compile",
     "test": "hardhat test",
-    "test:backend": "cd backend && npm test",
-    "test:all": "npm test && npm run test:backend",
     "clean": "hardhat clean && npm run clean:generated",
     "clean:hardhat": "hardhat clean",
-    "clean:generated": "rm -f deployment.json merkle-output.json backend/.env",
+    "clean:generated": "rm -f deployment.json merkle-output.json",
     "generate-merkle": "npx ts-node scripts/generate-merkle-tree.ts",
-    "generate-signer": "npx ts-node scripts/generate-signer.ts",
-    "deploy:anvil": "hardhat run scripts/deploy.ts --network anvil",
-    "deploy:sepolia": "hardhat run scripts/deploy.ts --network sepolia",
     "anvil": "anvil",
     "frontend": "cd frontend && npm run dev",
-    "backend": "cd backend && npm run dev",
-    "backend:install": "cd backend && npm install",
     "docker:init": "docker compose --profile init up init",
     "docker:build": "docker compose build",
     "docker:up": "docker compose up -d",
@@ -28,8 +21,7 @@
     "docker:dev": "docker compose up --build",
     "init:anvil": "hardhat run scripts/init.ts --network anvil",
     "init:sepolia": "hardhat run scripts/init.ts --network sepolia",
-    "dev:setup": "npm run generate-merkle && npm run deploy:anvil",
-    "dev": "echo 'Run these in separate terminals:\\n1. npm run anvil\\n2. npm run init:anvil\\n3. npm run backend\\n4. npm run frontend'"
+    "dev": "echo 'Run these in separate terminals:\\n1. npm run anvil\\n2. npm run init:anvil\\n3. npm run frontend'"
   },
   "repository": {
     "type": "git",

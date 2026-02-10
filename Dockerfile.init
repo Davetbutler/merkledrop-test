@@ -14,9 +14,6 @@ COPY contracts ./contracts
 COPY scripts ./scripts
 COPY hardhat.config.ts tsconfig.json ./
 
-# create backend dir for init script
-RUN mkdir -p backend
-
 # compile contracts
 RUN npx hardhat compile
 

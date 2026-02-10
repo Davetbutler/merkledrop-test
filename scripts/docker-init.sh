@@ -24,8 +24,5 @@ npx hardhat run scripts/init.ts --network anvil
 
 # copy outputs to mounted volume
 cp deployment.json merkle-output.json /app/output/
-if [ -f backend/.env ]; then
-  cp backend/.env /app/output/backend/.env
-fi
 
 echo "Init complete"
