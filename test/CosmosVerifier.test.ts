@@ -3,6 +3,8 @@ import { ethers } from "hardhat";
 import { CosmosVerifierHarness } from "../typechain-types";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bech32 } from "bech32";
+import { Secp256k1Wallet, makeSignDoc, serializeSignDoc } from "@cosmjs/amino";
+import { fromHex, toBase64 } from "@cosmjs/encoding";
 import {
   cosmosKeyPairFromPrivateKey,
   signAdr036Message,
@@ -235,6 +237,86 @@ describe("CosmosVerifier", function () {
       expect(bech32A).to.equal(keyA.cosmosAddress);
       expect(bech32B).to.equal(keyB.cosmosAddress);
       expect(bech32A).to.not.equal(bech32B);
+    });
+  });
+
+  describe("cross-check with @cosmjs/amino", function () {
+    const PRIV_KEY_HEX = "0000000000000000000000000000000000000000000000000000000000000001";
+
+    function cosmjsSignDoc(signer: string, message: string) {
+      return makeSignDoc(
+        [
+          {
+            type: "sign/MsgSignData",
+            value: {
+              signer,
+              data: toBase64(new TextEncoder().encode(message)),
+            },
+          },
+        ],
+        { amount: [], gas: "0" },
+        "",
+        "",
+        0,
+        0,
+      );
+    }
+
+    it("contract sign doc hash matches @cosmjs/amino serializeSignDoc hash", async function () {
+      const wallet = await Secp256k1Wallet.fromKey(fromHex(PRIV_KEY_HEX), "nillion");
+      const [account] = await wallet.getAccounts();
+
+      const message = "cross-check test";
+      const signDoc = cosmjsSignDoc(account.address, message);
+      const canonicalBytes = serializeSignDoc(signDoc);
+      const expectedHash = sha256(canonicalBytes);
+
+      const contractHash = await harness.buildAdr036MessageHash(account.address, message);
+      expect(contractHash.toLowerCase()).to.equal(bytesToHex(expectedHash).toLowerCase());
+    });
+
+    it("contract verifies signature produced by @cosmjs/amino wallet", async function () {
+      const wallet = await Secp256k1Wallet.fromKey(fromHex(PRIV_KEY_HEX), "nillion");
+      const [account] = await wallet.getAccounts();
+
+      const message = "cosmjs wallet signature test";
+      const signDoc = cosmjsSignDoc(account.address, message);
+      const { signature: stdSig } = await wallet.signAmino(account.address, signDoc);
+
+      // decode the base64 signature to raw bytes
+      const sigBytes = Buffer.from(stdSig.signature, "base64");
+
+      // get the message hash from the contract
+      const messageHash = await harness.buildAdr036MessageHash(account.address, message);
+
+      const valid = await harness.verifySignature(
+        messageHash,
+        bytesToHex(sigBytes),
+        keyAx,
+        keyAy,
+      );
+      expect(valid).to.be.true;
+    });
+
+    it("contract verifies @cosmjs/amino signature with 0x03-prefix key", async function () {
+      const privKeyB = "0000000000000000000000000000000000000000000000000000000000000006";
+      const wallet = await Secp256k1Wallet.fromKey(fromHex(privKeyB), "nillion");
+      const [account] = await wallet.getAccounts();
+
+      const message = "0x03 prefix cosmjs test";
+      const signDoc = cosmjsSignDoc(account.address, message);
+      const { signature: stdSig } = await wallet.signAmino(account.address, signDoc);
+
+      const sigBytes = Buffer.from(stdSig.signature, "base64");
+      const messageHash = await harness.buildAdr036MessageHash(account.address, message);
+
+      const valid = await harness.verifySignature(
+        messageHash,
+        bytesToHex(sigBytes),
+        keyBx,
+        keyBy,
+      );
+      expect(valid).to.be.true;
     });
   });
 });
