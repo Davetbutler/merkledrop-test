@@ -9,7 +9,7 @@ export const config = createConfig(
     chains: [anvil, sepolia],
     transports: {
       [anvil.id]: http("http://127.0.0.1:8545"),
-      [sepolia.id]: http(),
+      [sepolia.id]: http(process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL || undefined),
     },
   })
 );

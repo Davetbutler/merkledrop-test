@@ -8,6 +8,8 @@ coverage.json
 .env
 *.log
 merkle-output.json
+merkle-output-dev.json
+merkle-output-prod.json
 deployment.json
 snapshot-balances.json
 .idea/
