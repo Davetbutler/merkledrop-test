@@ -15,6 +15,9 @@ services:
     depends_on: {}
 
   frontend:
+    volumes:
+      - ./deployment.json:/app/public/deployment.json:ro
+      - ./merkle-output-prod.json:/app/public/merkle-output.json:ro
     depends_on:
       init:
         condition: service_completed_successfully

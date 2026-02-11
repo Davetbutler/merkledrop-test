@@ -34,7 +34,7 @@ services:
       - "3000:3000"
     volumes:
       - ./deployment.json:/app/public/deployment.json:ro
-      - ./merkle-output.json:/app/public/merkle-output.json:ro
+      - ./merkle-output-dev.json:/app/public/merkle-output.json:ro
     depends_on:
       init:
         condition: service_completed_successfully

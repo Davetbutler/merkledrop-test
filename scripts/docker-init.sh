@@ -22,14 +22,16 @@ if [ "$NETWORK" = "anvil" ]; then
   sleep 2
 fi
 
-# merkle-output.json must be pre-generated on the host
-if [ ! -f /app/output/merkle-output.json ]; then
+# use dev merkle output (includes test wallet) on anvil, prod otherwise
+if [ "$NETWORK" = "anvil" ] && [ -f /app/output/merkle-output-dev.json ]; then
+  echo "Using dev merkle output (test wallet eligible)"
+  ln -sf /app/output/merkle-output-dev.json /app/merkle-output.json
+elif [ -f /app/output/merkle-output.json ]; then
+  ln -sf /app/output/merkle-output.json /app/merkle-output.json
+else
   echo "ERROR: merkle-output.json not found. Run 'npm run generate-merkle' first."
   exit 1
 fi
-
-# symlink so init.ts can read it from cwd
-ln -sf /app/output/merkle-output.json /app/merkle-output.json
 
 echo "Running init script..."
 npx hardhat run scripts/init.ts --network "$NETWORK"

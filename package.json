@@ -34,6 +34,8 @@
     "grant-minter:sepolia": "hardhat run scripts/grant-minter.ts --network sepolia",
     "init:anvil": "hardhat run scripts/init.ts --network anvil",
     "init:sepolia": "hardhat run scripts/init.ts --network sepolia",
+    "verify-claim:anvil": "hardhat run scripts/verify-claim.ts --network anvil",
+    "verify-claim:sepolia": "hardhat run scripts/verify-claim.ts --network sepolia",
     "dev": "echo 'Run these in separate terminals:\\n1. npm run anvil\\n2. npm run init:anvil\\n3. npm run frontend'"
   },
   "repository": {
