@@ -7,13 +7,25 @@ Token airdrop from Cosmos (Nillion) to EVM using merkle proofs with trustless on
 - [Node.js](https://nodejs.org/) (v20+)
 - [Docker](https://www.docker.com/) (for containerized deployment)
 - [Keplr](https://www.keplr.app/) browser extension (for claiming)
-- [MetaMask](https://metamask.io/) browser extension (for receiving tokens)
+- An EVM wallet (e.g. MetaMask, Rabby) for receiving tokens
 
-For local anvil testing, import this mnemonic into Keplr:
+### Wallet setup for local anvil testing
+
+**Keplr** — import this mnemonic:
 ```
 test test test test test test test test test test test junk
 ```
-This derives to `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` which is included in the dev merkle tree.
+This derives to `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` which is included in the dev merkle tree. The Nillion testnet chain is auto-suggested to Keplr by the frontend.
+
+**EVM wallet** — import the same mnemonic so the account has ETH for gas, and add a custom network with:
+- RPC URL: `http://127.0.0.1:8545`
+- Chain ID: `31337`
+- Currency: `ETH`
+
+After claiming, verify the token balance:
+```bash
+ADDRESS=0x... npm run verify-claim:anvil
+```
 
 ## Setup
 
