@@ -41,12 +41,17 @@ async function main() {
   const merkleDropAddress = await merkleDrop.getAddress();
   console.log(`TrustlessMerkleDrop (deployed): ${merkleDropAddress}`);
 
-  // phase 3: grant minter
-  console.log("\n--- Phase 3: Grant Minter ---");
+  // phase 3: fund contract
+  console.log("\n--- Phase 3: Fund Contract ---");
   const token = await ethers.getContractAt("NILToken", tokenAddress);
-  const tx = await token.setMinter(merkleDropAddress, true);
-  await tx.wait();
-  console.log("Minter granted");
+  const minterRole = await token.MINTER_ROLE();
+  await token.grantRole(minterRole, deployer.address);
+  const totalClaimable = merkleOutput.proofs.reduce(
+    (sum, p) => sum + BigInt(p.amount), 0n
+  );
+  await token.mint(merkleDropAddress, totalClaimable);
+  await token.revokeRole(minterRole, deployer.address);
+  console.log(`Funded ${merkleDropAddress} with ${totalClaimable} tokens`);
 
   // write deployment config
   saveDeployment({

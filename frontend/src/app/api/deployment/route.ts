@@ -9,6 +9,7 @@ export async function GET() {
     join(process.cwd(), "public", "data", "deployment.json"),
     join(process.cwd(), "..", "deployments", "anvil", "deployment.json"),
     join(process.cwd(), "..", "deployments", "sepolia", "deployment.json"),
+    join(process.cwd(), "..", "deployments", "mainnet", "deployment.json"),
   ];
 
   for (const path of paths) {

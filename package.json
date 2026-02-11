@@ -29,12 +29,13 @@
     "deploy-token:sepolia": "hardhat run scripts/deploy-token.ts --network sepolia",
     "deploy-drop:anvil": "hardhat run scripts/deploy-drop.ts --network anvil",
     "deploy-drop:sepolia": "hardhat run scripts/deploy-drop.ts --network sepolia",
-    "grant-minter:anvil": "hardhat run scripts/grant-minter.ts --network anvil",
-    "grant-minter:sepolia": "hardhat run scripts/grant-minter.ts --network sepolia",
-    "init:anvil": "hardhat run scripts/init.ts --network anvil",
+"init:anvil": "hardhat run scripts/init.ts --network anvil",
     "init:sepolia": "hardhat run scripts/init.ts --network sepolia",
     "verify-claim:anvil": "hardhat run scripts/verify-claim.ts --network anvil",
     "verify-claim:sepolia": "hardhat run scripts/verify-claim.ts --network sepolia",
+    "deploy:mainnet": "hardhat run scripts/deploy.ts --network mainnet",
+    "deploy:mainnet-fork": "hardhat run scripts/deploy.ts --network mainnet-fork",
+    "verify-claim:mainnet": "hardhat run scripts/verify-claim.ts --network mainnet",
     "dev": "echo 'Run these in separate terminals:\\n1. npm run anvil\\n2. npm run init:anvil\\n3. npm run frontend'"
   },
   "repository": {

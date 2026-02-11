@@ -2,30 +2,18 @@
 pragma solidity ^0.8.24;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 
-// TODO: stub token for development. remove for production — real token is
-// at 0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47
-contract NILToken is ERC20, Ownable {
-    mapping(address => bool) public minters;
+// stub token for development/testing — mimics the real mainnet NIL token's
+// AccessControl interface (the real token is at 0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47)
+contract NILToken is ERC20, AccessControl {
+    bytes32 public constant MINTER_ROLE = keccak256("MINTER_ROLE");
 
-    error NotMinter();
-
-    event MinterUpdated(address indexed account, bool isMinter);
-
-    constructor() ERC20("Nillion", "NIL") Ownable(msg.sender) {}
-
-    modifier onlyMinter() {
-        if (!minters[msg.sender]) revert NotMinter();
-        _;
+    constructor() ERC20("Nillion", "NIL") {
+        _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
     }
 
-    function setMinter(address account, bool isMinter) external onlyOwner {
-        minters[account] = isMinter;
-        emit MinterUpdated(account, isMinter);
-    }
-
-    function mint(address to, uint256 amount) external onlyMinter {
+    function mint(address to, uint256 amount) external onlyRole(MINTER_ROLE) {
         _mint(to, amount);
     }
 }

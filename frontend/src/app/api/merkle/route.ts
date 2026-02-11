@@ -26,6 +26,7 @@ function loadMerkleData(): MerkleOutput | null {
     join(process.cwd(), "public", "data", "merkle-output.json"),
     join(process.cwd(), "..", "deployments", "anvil", "merkle-output.json"),
     join(process.cwd(), "..", "deployments", "sepolia", "merkle-output.json"),
+    join(process.cwd(), "..", "deployments", "mainnet", "merkle-output.json"),
   ];
 
   for (const path of paths) {
