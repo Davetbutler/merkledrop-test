@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useAccount, useDisconnect } from "wagmi";
-import { rabbyKit } from "../config/wagmi";
+import { getRabbyKit } from "../config/wagmi";
 import { ClaimForm } from "../components/ClaimForm";
 
 export default function Home() {
@@ -48,7 +48,7 @@ export default function Home() {
         <ClaimForm
           evmAddress={address}
           evmConnected={isConnected}
-          onConnectEvm={() => rabbyKit.open()}
+          onConnectEvm={() => getRabbyKit().open()}
           onDisconnectEvm={() => disconnect()}
         />
       </div>

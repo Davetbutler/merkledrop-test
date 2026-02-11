@@ -97,3 +97,73 @@ jobs:
       - name: Docker compose down
         if: always()
         run: docker compose down -v
+
+  mainnet-fork:
+    name: Mainnet Fork E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile contracts
+        run: npx hardhat compile
+
+      - name: Start anvil fork
+        run: anvil --fork-url https://ethereum-rpc.publicnode.com --chain-id 31337 &
+
+      - name: Wait for anvil
+        run: |
+          for i in $(seq 1 30); do
+            if cast block-number --rpc-url http://127.0.0.1:8545 2>/dev/null; then
+              echo "Anvil is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Anvil failed to start"
+          exit 1
+
+      - name: Deploy to mainnet fork
+        run: npm run deploy:mainnet-fork
+        env:
+          NIL_TOKEN_ADDRESS: "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47"
+
+      - name: Install frontend dependencies
+        run: cd frontend && npm ci
+
+      - name: Start frontend
+        run: cd frontend && NEXT_PUBLIC_NETWORK=mainnet-fork npm run dev &
+
+      - name: Wait for frontend
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000 > /dev/null 2>&1; then
+              echo "Frontend is ready"
+              exit 0
+            fi
+            echo "Attempt $i, retrying..."
+            sleep 2
+          done
+          echo "Frontend failed to start"
+          exit 1
+
+      - name: Verify deployment API
+        run: curl -sf http://localhost:3000/api/deployment | jq .
+
+      - name: Verify merkle API
+        run: curl -sf http://localhost:3000/api/merkle | jq .
+
+      - name: Run e2e claim tests
+        run: npm run test:e2e

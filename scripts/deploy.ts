@@ -18,14 +18,65 @@ const ERC20_ABI = [
   "function transfer(address to, uint256 amount) returns (bool)",
 ];
 
+// common storage slots for ERC20 _balances mapping
+const BALANCE_SLOT_CANDIDATES = [
+  // OZ ERC20Upgradeable v5 (ERC-7201 namespaced storage)
+  "0x52c63247e1f47db19d5ce0460030c497f067ca4cebf71ba98eeadabe20bace00",
+  // OZ ERC20 (non-upgradeable) — slot 0
+  ethers.zeroPadValue("0x00", 32),
+  // OZ ERC20Upgradeable v4 — slot 51
+  ethers.zeroPadValue("0x33", 32),
+];
+
+/// probes common storage layouts and sets the ERC20 balance for `account`.
+/// only works on a local fork (hardhat_setStorageAt must be available).
+async function setERC20Balance(
+  tokenAddress: string,
+  account: string,
+  amount: bigint,
+): Promise<void> {
+  const tokenContract = new ethers.Contract(
+    tokenAddress,
+    ["function balanceOf(address) view returns (uint256)"],
+    ethers.provider,
+  );
+
+  for (const baseSlot of BALANCE_SLOT_CANDIDATES) {
+    const slot = ethers.keccak256(
+      ethers.AbiCoder.defaultAbiCoder().encode(
+        ["address", "bytes32"],
+        [account, baseSlot],
+      ),
+    );
+
+    const before = await ethers.provider.getStorage(tokenAddress, slot);
+    const value = ethers.zeroPadValue(ethers.toBeHex(amount), 32);
+    await ethers.provider.send("hardhat_setStorageAt", [tokenAddress, slot, value]);
+
+    const balance: bigint = await tokenContract.balanceOf(account);
+    if (balance === amount) {
+      console.log(`Set ${account} balance to ${amount} (storage slot base: ${baseSlot.slice(0, 10)}...)`);
+      return;
+    }
+
+    // restore and try next candidate
+    await ethers.provider.send("hardhat_setStorageAt", [tokenAddress, slot, before]);
+  }
+
+  throw new Error(
+    "could not find ERC20 balance storage slot — the token may use a non-standard layout",
+  );
+}
+
 async function main() {
-  console.log("=== Mainnet Deploy Pipeline ===\n");
+  const isFork = network.name === "mainnet-fork";
+  console.log(`=== Mainnet Deploy Pipeline${isFork ? " (fork)" : ""} ===\n`);
 
   // --- stage 0: validate prerequisites ---
   console.log("--- Stage 0: Validate Prerequisites ---");
 
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  if (chainId !== 1n) {
+  if (chainId !== 1n && !isFork) {
     throw new Error(
       `expected mainnet (chain ID 1), got chain ID ${chainId}. ` +
         `run with: npx hardhat run scripts/deploy.ts --network mainnet`
@@ -88,7 +139,7 @@ async function main() {
   } else {
     console.log("generating merkle tree...");
     execSync(
-      `npx ts-node scripts/generate-merkle-tree.ts ${SNAPSHOT_PATH} --output ${merklePath}`,
+      `npx ts-node scripts/generate-merkle-tree.ts ${SNAPSHOT_PATH}${isFork ? " --include-test-address" : ""} --output ${merklePath}`,
       { stdio: "inherit" }
     );
     if (!existsSync(merklePath)) {
@@ -161,11 +212,17 @@ async function main() {
     console.log(`Contract already funded (${contractBalance} >= ${totalClaimable}), skipping`);
   } else {
     const needed = totalClaimable - contractBalance;
-    if (nilBalance < needed) {
+
+    // on fork, give deployer tokens via storage manipulation if needed
+    if (isFork && nilBalance < needed) {
+      console.log("Fork: deployer has insufficient NIL, setting balance via storage...");
+      await setERC20Balance(nilTokenAddress, deployer.address, needed);
+    } else if (nilBalance < needed) {
       throw new Error(
         `deployer has ${nilBalance} NIL but needs ${needed} to fund the contract`
       );
     }
+
     const tx = await token.transfer(merkleDropAddress, needed);
     await tx.wait();
     console.log(`Transferred ${needed} NIL to ${merkleDropAddress}`);

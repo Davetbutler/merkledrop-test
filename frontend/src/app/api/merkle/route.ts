@@ -20,23 +20,21 @@ let cached: MerkleOutput | null = null;
 function loadMerkleData(): MerkleOutput | null {
   if (cached) return cached;
 
-  // docker: shared volume mounted at public/data/
-  // local dev: scan per-network deployment directories
-  const paths = [
-    join(process.cwd(), "public", "data", "merkle-output.json"),
-    join(process.cwd(), "..", "deployments", "anvil", "merkle-output.json"),
-    join(process.cwd(), "..", "deployments", "sepolia", "merkle-output.json"),
-    join(process.cwd(), "..", "deployments", "mainnet", "merkle-output.json"),
-  ];
+  let path: string | undefined;
 
-  for (const path of paths) {
-    if (existsSync(path)) {
-      cached = JSON.parse(readFileSync(path, "utf-8"));
-      return cached;
-    }
+  const network = process.env.NEXT_PUBLIC_NETWORK;
+  if (network) {
+    const candidate = join(process.cwd(), "..", "deployments", network, "merkle-output.json");
+    if (existsSync(candidate)) path = candidate;
+  } else {
+    // docker: shared volume mounted at public/data/
+    const dockerPath = join(process.cwd(), "public", "data", "merkle-output.json");
+    if (existsSync(dockerPath)) path = dockerPath;
   }
 
-  return null;
+  if (!path) return null;
+  cached = JSON.parse(readFileSync(path, "utf-8"));
+  return cached;
 }
 
 export async function GET(request: NextRequest) {
