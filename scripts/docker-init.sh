@@ -23,13 +23,9 @@ if [ "$NETWORK" = "anvil" ]; then
   sleep 2
 fi
 
-# stage merkle input into the network deployment directory
-mkdir -p "$DEPLOY_DIR"
-if [ -f /app/merkle-input/merkle-output.json ]; then
-  cp /app/merkle-input/merkle-output.json "$DEPLOY_DIR/merkle-output.json"
-  echo "Staged merkle-output.json into $DEPLOY_DIR"
-else
-  echo "ERROR: merkle-output.json not found at /app/merkle-input/. Run 'npm run generate-merkle' first."
+# verify merkle input exists in the bind-mounted deployments directory
+if [ ! -f "$DEPLOY_DIR/merkle-output.json" ]; then
+  echo "ERROR: $DEPLOY_DIR/merkle-output.json not found. Run 'npm run generate-merkle' first."
   exit 1
 fi
 

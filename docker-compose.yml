@@ -23,7 +23,7 @@ services:
     environment:
       - ANVIL_RPC_URL=http://anvil:8545
     volumes:
-      - ./deployments/anvil:/app/merkle-input:ro
+      - ./deployments:/app/deployments
       - shared-data:/app/shared
     depends_on:
       anvil:

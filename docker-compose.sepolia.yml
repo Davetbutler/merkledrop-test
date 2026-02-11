@@ -13,7 +13,7 @@ services:
       - SEPOLIA_RPC_URL=${SEPOLIA_RPC_URL}
       - PRIVATE_KEY=${PRIVATE_KEY}
     volumes:
-      - ./deployments/sepolia:/app/merkle-input:ro
+      - ./deployments:/app/deployments
       - shared-data:/app/shared
     depends_on: {}
 

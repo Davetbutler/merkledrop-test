@@ -1,0 +1,140 @@
+import { expect } from "chai";
+import { ethers } from "ethers";
+import {
+  cosmosKeyPairFromPrivateKey,
+  signAdr036Message,
+  buildClaimMessage,
+  bytesToHex,
+} from "../test/helpers/cosmos-signer";
+
+const ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
+const COSMOS_PATH = "m/44'/118'/0'/0/0";
+const TEST_COSMOS_ADDRESS = "nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja";
+const FIRST_ANVIL_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const FRONTEND_URL = "http://localhost:3000";
+const ANVIL_RPC = "http://127.0.0.1:8545";
+
+const MERKLE_DROP_ABI = [
+  "function claim(uint256 index, uint256 amount, bytes32[] calldata proof, address destination, bytes calldata compressedPubkey, bytes calldata signature, string calldata cosmosAddress) external",
+  "function claimed(uint256 index) external view returns (bool)",
+];
+
+const ERC20_ABI = [
+  "function balanceOf(address account) external view returns (uint256)",
+];
+
+interface DeploymentResponse {
+  merkleDrop: string;
+  token: string;
+  chainId: string;
+}
+
+interface MerkleResponse {
+  index: number;
+  amount: string;
+  proof: string[];
+}
+
+describe("E2E Claim Flow", function () {
+  this.timeout(30000);
+
+  let provider: ethers.JsonRpcProvider;
+  let signer: ethers.Signer;
+  let deployment: DeploymentResponse;
+  let merkleData: MerkleResponse;
+
+  // shared across tests so the double-claim test can reuse the same args
+  let claimArgs: {
+    pubkeyHex: string;
+    signatureHex: string;
+    cosmosAddress: string;
+    destination: string;
+  };
+
+  before(async function () {
+    // fetch deployment data from frontend API
+    const deployRes = await fetch(`${FRONTEND_URL}/api/deployment`);
+    expect(deployRes.ok, "deployment API should return 200").to.be.true;
+    deployment = await deployRes.json() as DeploymentResponse;
+    expect(deployment.merkleDrop).to.be.a("string");
+    expect(deployment.token).to.be.a("string");
+    expect(deployment.chainId).to.be.a("string");
+
+    // fetch merkle proof for the test cosmos address
+    const merkleRes = await fetch(`${FRONTEND_URL}/api/merkle?address=${TEST_COSMOS_ADDRESS}`);
+    expect(merkleRes.ok, "merkle API should return 200").to.be.true;
+    merkleData = await merkleRes.json() as MerkleResponse;
+    expect(merkleData.index).to.be.a("number");
+    expect(merkleData.amount).to.be.a("string");
+    expect(merkleData.proof).to.be.an("array");
+
+    // connect to anvil
+    provider = new ethers.JsonRpcProvider(ANVIL_RPC);
+    signer = await provider.getSigner(FIRST_ANVIL_ADDRESS);
+
+    // derive cosmos keypair from anvil mnemonic using cosmos HD path
+    const hdNode = ethers.HDNodeWallet.fromPhrase(ANVIL_MNEMONIC, undefined, COSMOS_PATH);
+    const privateKeyBytes = ethers.getBytes(hdNode.privateKey);
+    const keyPair = cosmosKeyPairFromPrivateKey(privateKeyBytes);
+    expect(keyPair.cosmosAddress).to.equal(TEST_COSMOS_ADDRESS);
+
+    const destination = FIRST_ANVIL_ADDRESS;
+    const message = buildClaimMessage(
+      keyPair.cosmosAddress,
+      destination,
+      deployment.merkleDrop,
+      Number(deployment.chainId),
+    );
+    const { signature, pubkey } = await signAdr036Message(keyPair, message);
+
+    claimArgs = {
+      pubkeyHex: bytesToHex(pubkey),
+      signatureHex: bytesToHex(signature),
+      cosmosAddress: keyPair.cosmosAddress,
+      destination,
+    };
+  });
+
+  it("should claim tokens for the test cosmos address", async function () {
+    const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
+    const tx = await merkleDrop.claim(
+      merkleData.index,
+      merkleData.amount,
+      merkleData.proof,
+      claimArgs.destination,
+      claimArgs.pubkeyHex,
+      claimArgs.signatureHex,
+      claimArgs.cosmosAddress,
+    );
+    await tx.wait();
+
+    // verify claimed flag
+    const isClaimed = await merkleDrop.claimed(merkleData.index);
+    expect(isClaimed).to.be.true;
+
+    // verify token balance
+    const token = new ethers.Contract(deployment.token, ERC20_ABI, provider);
+    const balance: bigint = await token.balanceOf(claimArgs.destination);
+    expect(balance > 0n).to.be.true;
+  });
+
+  it("should reject a duplicate claim", async function () {
+    const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
+    let reverted = false;
+    try {
+      const tx = await merkleDrop.claim(
+        merkleData.index,
+        merkleData.amount,
+        merkleData.proof,
+        claimArgs.destination,
+        claimArgs.pubkeyHex,
+        claimArgs.signatureHex,
+        claimArgs.cosmosAddress,
+      );
+      await tx.wait();
+    } catch {
+      reverted = true;
+    }
+    expect(reverted, "duplicate claim should have reverted").to.be.true;
+  });
+});

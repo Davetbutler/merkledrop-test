@@ -61,8 +61,15 @@ jobs:
       - name: Docker compose up
         run: docker compose up --build -d
 
-      - name: Wait for init to complete
-        run: docker compose wait init
+      - name: Verify init succeeded
+        run: |
+          exit_code=$(docker inspect --format='{{.State.ExitCode}}' nillion-merkledrop-init-1)
+          if [ "$exit_code" != "0" ]; then
+            echo "Init container failed with exit code $exit_code"
+            docker compose logs init
+            exit 1
+          fi
+          echo "Init container completed successfully"
 
       - name: Verify frontend is healthy
         run: |
@@ -83,6 +90,9 @@ jobs:
 
       - name: Verify merkle API
         run: curl -sf http://localhost:3000/api/merkle | jq .
+
+      - name: Run e2e claim tests
+        run: npm run test:e2e
 
       - name: Docker compose down
         if: always()
