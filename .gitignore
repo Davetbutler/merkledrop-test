@@ -7,10 +7,7 @@ coverage/
 coverage.json
 .env
 *.log
-merkle-output.json
-merkle-output-dev.json
-merkle-output-prod.json
-deployment.json
-*.deployment.json
+deployments/*/deployment.json
+deployments/*/merkle-output.json
 snapshot-balances.json
 .idea/

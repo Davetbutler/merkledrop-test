@@ -20,9 +20,12 @@ let cached: MerkleOutput | null = null;
 function loadMerkleData(): MerkleOutput | null {
   if (cached) return cached;
 
+  // docker: shared volume mounted at public/data/
+  // local dev: scan per-network deployment directories
   const paths = [
-    join(process.cwd(), "public", "merkle-output.json"),
-    join(process.cwd(), "..", "merkle-output.json"),
+    join(process.cwd(), "public", "data", "merkle-output.json"),
+    join(process.cwd(), "..", "deployments", "anvil", "merkle-output.json"),
+    join(process.cwd(), "..", "deployments", "sepolia", "merkle-output.json"),
   ];
 
   for (const path of paths) {

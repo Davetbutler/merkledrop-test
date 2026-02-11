@@ -1,5 +1,5 @@
 import { ethers, network } from "hardhat";
-import { readFileSync, writeFileSync, existsSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 
 export const BECH32_PREFIX = "nillion";
 
@@ -12,8 +12,16 @@ export interface Deployment {
   deployer: string;
 }
 
+export function networkDir(): string {
+  return `deployments/${network.name}`;
+}
+
 export function networkDeploymentPath(): string {
-  return `${network.name}.deployment.json`;
+  return `${networkDir()}/deployment.json`;
+}
+
+export function merkleOutputPath(): string {
+  return `${networkDir()}/merkle-output.json`;
 }
 
 export function loadDeployment(): Deployment | null {
@@ -27,11 +35,12 @@ export function loadDeployment(): Deployment | null {
 }
 
 export function saveDeployment(deployment: Deployment): void {
-  const networkPath = networkDeploymentPath();
+  const dir = networkDir();
+  mkdirSync(dir, { recursive: true });
+  const path = networkDeploymentPath();
   const json = JSON.stringify(deployment, null, 2);
-  writeFileSync(networkPath, json);
-  writeFileSync("deployment.json", json);
-  console.log(`Written: ${networkPath}, deployment.json`);
+  writeFileSync(path, json);
+  console.log(`Written: ${path}`);
 }
 
 export async function isDeployed(address: string): Promise<boolean> {

@@ -3,10 +3,12 @@ import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 
 export async function GET() {
-  // check docker mount location first, then local dev location
+  // docker: shared volume mounted at public/data/
+  // local dev: scan per-network deployment directories
   const paths = [
-    join(process.cwd(), "public", "deployment.json"),
-    join(process.cwd(), "..", "deployment.json"),
+    join(process.cwd(), "public", "data", "deployment.json"),
+    join(process.cwd(), "..", "deployments", "anvil", "deployment.json"),
+    join(process.cwd(), "..", "deployments", "sepolia", "deployment.json"),
   ];
 
   for (const path of paths) {

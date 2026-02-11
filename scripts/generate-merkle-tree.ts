@@ -1,6 +1,7 @@
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { keccak256, toUtf8Bytes } from "ethers";
-import { readFileSync, writeFileSync } from "fs";
+import { readFileSync, writeFileSync, mkdirSync } from "fs";
+import { dirname } from "path";
 import { MerkleOutput, ClaimProof, SnapshotEntry } from "./types";
 
 // derived from anvil mnemonic "test test test test test test test test test test test junk"
@@ -10,25 +11,28 @@ const TEST_AMOUNT = "1000000000"; // 1000 NIL
 
 type LeafValue = [number, string, string];
 
-function parseArgs(): { snapshotPath: string; includeTestAddress: boolean } {
+function parseArgs(): { snapshotPath: string; includeTestAddress: boolean; outputPath: string } {
   let snapshotPath: string | null = null;
   let includeTestAddress = false;
+  let outputPath = "merkle-output.json";
 
   for (let i = 2; i < process.argv.length; i++) {
     const arg = process.argv[i];
     if (arg === "--include-test-address") {
       includeTestAddress = true;
+    } else if (arg === "--output" && i + 1 < process.argv.length) {
+      outputPath = process.argv[++i];
     } else if (!arg.startsWith("--")) {
       snapshotPath = arg;
     }
   }
 
   if (!snapshotPath) {
-    console.error("Usage: npx ts-node scripts/generate-merkle-tree.ts <snapshot.json> [--include-test-address]");
+    console.error("Usage: npx ts-node scripts/generate-merkle-tree.ts <snapshot.json> [--include-test-address] [--output <path>]");
     process.exit(1);
   }
 
-  return { snapshotPath, includeTestAddress };
+  return { snapshotPath, includeTestAddress, outputPath };
 }
 
 function loadSnapshot(snapshotPath: string): SnapshotEntry[] {
@@ -77,7 +81,7 @@ function generateMerkleTree(snapshot: SnapshotEntry[]): MerkleOutput {
   return { root: tree.root, proofs };
 }
 
-const { snapshotPath, includeTestAddress } = parseArgs();
+const { snapshotPath, includeTestAddress, outputPath } = parseArgs();
 const snapshot = loadSnapshot(snapshotPath);
 
 if (includeTestAddress) {
@@ -96,7 +100,8 @@ if (includeTestAddress) {
 
 const output = generateMerkleTree(snapshot);
 
-writeFileSync("merkle-output.json", JSON.stringify(output, null, 2));
+mkdirSync(dirname(outputPath), { recursive: true });
+writeFileSync(outputPath, JSON.stringify(output, null, 2));
 
 console.log(`Generated proofs for ${output.proofs.length} entries`);
-console.log("Output written to merkle-output.json");
+console.log(`Output written to ${outputPath}`);

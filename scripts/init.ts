@@ -1,7 +1,7 @@
 import { ethers, network } from "hardhat";
 import { readFileSync } from "fs";
 import { MerkleOutput } from "./types";
-import { BECH32_PREFIX, loadDeployment, saveDeployment, isDeployed } from "./lib/deployment";
+import { BECH32_PREFIX, loadDeployment, saveDeployment, isDeployed, merkleOutputPath } from "./lib/deployment";
 
 async function main() {
   console.log("=== Trustless MerkleDrop Initialization ===\n");
@@ -31,7 +31,7 @@ async function main() {
 
   // phase 2: deploy merkle drop (always deploy fresh in init)
   console.log("\n--- Phase 2: Deploy MerkleDrop ---");
-  const merkleOutput: MerkleOutput = JSON.parse(readFileSync("merkle-output.json", "utf-8"));
+  const merkleOutput: MerkleOutput = JSON.parse(readFileSync(merkleOutputPath(), "utf-8"));
   console.log(`Merkle root: ${merkleOutput.root}`);
   console.log(`Proofs: ${merkleOutput.proofs.length} entries`);
 

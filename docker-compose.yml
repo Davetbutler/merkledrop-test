@@ -1,3 +1,6 @@
+volumes:
+  shared-data:
+
 services:
   anvil:
     image: ghcr.io/foundry-rs/foundry:latest
@@ -20,7 +23,8 @@ services:
     environment:
       - ANVIL_RPC_URL=http://anvil:8545
     volumes:
-      - ./:/app/output
+      - ./deployments/anvil:/app/merkle-input:ro
+      - shared-data:/app/shared
     depends_on:
       anvil:
         condition: service_healthy
@@ -33,8 +37,7 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ./deployment.json:/app/public/deployment.json:ro
-      - ./merkle-output-dev.json:/app/public/merkle-output.json:ro
+      - shared-data:/app/public/data:ro
     depends_on:
       init:
         condition: service_completed_successfully

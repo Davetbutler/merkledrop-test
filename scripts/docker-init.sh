@@ -2,6 +2,7 @@
 set -e
 
 NETWORK="${NETWORK:-anvil}"
+DEPLOY_DIR="deployments/${NETWORK}"
 
 echo "=== Nilchain Drop Init Container (network: $NETWORK) ==="
 
@@ -22,22 +23,21 @@ if [ "$NETWORK" = "anvil" ]; then
   sleep 2
 fi
 
-# use dev merkle output (includes test wallet) on anvil, prod otherwise
-if [ "$NETWORK" = "anvil" ] && [ -f /app/output/merkle-output-dev.json ]; then
-  echo "Using dev merkle output (test wallet eligible)"
-  ln -sf /app/output/merkle-output-dev.json /app/merkle-output.json
-elif [ -f /app/output/merkle-output.json ]; then
-  ln -sf /app/output/merkle-output.json /app/merkle-output.json
+# stage merkle input into the network deployment directory
+mkdir -p "$DEPLOY_DIR"
+if [ -f /app/merkle-input/merkle-output.json ]; then
+  cp /app/merkle-input/merkle-output.json "$DEPLOY_DIR/merkle-output.json"
+  echo "Staged merkle-output.json into $DEPLOY_DIR"
 else
-  echo "ERROR: merkle-output.json not found. Run 'npm run generate-merkle' first."
+  echo "ERROR: merkle-output.json not found at /app/merkle-input/. Run 'npm run generate-merkle' first."
   exit 1
 fi
 
 echo "Running init script..."
 npx hardhat run scripts/init.ts --network "$NETWORK"
 
-# copy deployment configs to mounted volume
-cp deployment.json /app/output/
-cp "${NETWORK}.deployment.json" /app/output/ 2>/dev/null || true
+# copy results to shared volume for frontend
+cp "$DEPLOY_DIR/deployment.json" /app/shared/
+cp "$DEPLOY_DIR/merkle-output.json" /app/shared/
 
 echo "Init complete"

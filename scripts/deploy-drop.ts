@@ -1,7 +1,7 @@
 import { ethers } from "hardhat";
 import { readFileSync } from "fs";
 import { MerkleOutput } from "./types";
-import { BECH32_PREFIX, loadDeployment, saveDeployment, isDeployed } from "./lib/deployment";
+import { BECH32_PREFIX, loadDeployment, saveDeployment, isDeployed, merkleOutputPath } from "./lib/deployment";
 
 async function main() {
   const reuse = process.argv.includes("--reuse");
@@ -26,7 +26,7 @@ async function main() {
     return;
   }
 
-  const merkleOutput: MerkleOutput = JSON.parse(readFileSync("merkle-output.json", "utf-8"));
+  const merkleOutput: MerkleOutput = JSON.parse(readFileSync(merkleOutputPath(), "utf-8"));
   console.log(`Merkle root: ${merkleOutput.root}`);
   console.log(`Proofs: ${merkleOutput.proofs.length} entries`);
 

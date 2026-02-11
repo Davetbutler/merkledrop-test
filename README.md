@@ -1,130 +1,101 @@
 # Nilchain Drop
 
-Token airdrop from Cosmos (Nillion) to EVM using merkle proofs with backend authorization.
+Token airdrop from Cosmos (Nillion) to EVM using merkle proofs with trustless on-chain signature verification.
 
-## Architecture
+## Prerequisites
 
-```
-┌─────────────┐    ┌─────────────────┐    ┌──────────────┐
-│  Frontend   │───▶│ Backend Service │───▶│ EVM Contract │
-│  (Next.js)  │    │  (TypeScript)   │    │ (MerkleDrop) │
-└─────────────┘    └─────────────────┘    └──────────────┘
-      │                    │                      │
- 1. Connect Keplr    3. Verify Cosmos       5. Verify backend
- 2. Sign ADR-036        signature              signature &
-    message          4. Return EVM             merkle proof
-      │                 authorization     6. Mint tokens
-      ▼                    │                      │
-   User proves         Backend acts as      Contract trusts
-   Cosmos ownership    trusted bridge       backend signer
-```
+- [Node.js](https://nodejs.org/) (v20+)
+- [Docker](https://www.docker.com/) (for containerized deployment)
+- [Keplr](https://www.keplr.app/) browser extension (for claiming)
+- [MetaMask](https://metamask.io/) browser extension (for receiving tokens)
 
-## Claim Flow
-
-1. User connects Keplr wallet (proves Cosmos address ownership)
-2. Frontend checks eligibility via backend API
-3. User connects MetaMask for destination address
-4. User signs ADR-036 message with Keplr
-5. Backend verifies Cosmos signature, returns EVM authorization
-6. User submits claim transaction with merkle proof + backend signature
-7. Contract verifies proof and signature, mints tokens
-
-## Quick Start (Docker)
-
-```bash
-# start everything (anvil, init, backend, frontend)
-docker-compose up
-
-# cleanup between runs
-npm run docker:clean
-```
-
-This will:
-1. Start anvil (local EVM chain)
-2. Run init container (deploy contracts, generate configs)
-3. Start backend and frontend
-
-Open http://localhost:3000
-
-### Testing with Keplr
-
-Import the test mnemonic into Keplr:
+For local anvil testing, import this mnemonic into Keplr:
 ```
 test test test test test test test test test test test junk
 ```
+This derives to `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` which is included in the dev merkle tree.
 
-This derives to `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` which is in the mock snapshot.
+## Setup
 
-## Local Development (without Docker)
+### 1. Install dependencies
 
 ```bash
-# install dependencies
 npm install
-cd backend && npm install && cd ..
 cd frontend && npm install && cd ..
+```
 
-# terminal 1: start local chain
+### 2. Generate snapshot
+
+Fetch on-chain balances (bank + staking + unbonding) from a Nillion node via RPC.
+A genesis export would be preferable but is currently broken due to a miswiring in
+nillchain, so balances are fetched through paginated REST queries instead.
+
+```bash
+npm run create-snapshot
+```
+
+This queries the Nillion API and writes `snapshot-balances.json`.
+
+### 3. Generate merkle trees
+
+```bash
+npm run generate-merkle
+```
+
+This produces:
+- `deployments/anvil/merkle-output.json` — dev tree (includes test wallet)
+- `deployments/sepolia/merkle-output.json` — prod tree
+
+### 4. Deploy and run
+
+**Docker (anvil):**
+```bash
+npm run docker:dev
+```
+
+**Docker (sepolia):**
+```bash
+SEPOLIA_RPC_URL=<url> PRIVATE_KEY=<key> npm run docker:sepolia
+```
+
+**Local development (without Docker):**
+```bash
+# terminal 1
 npm run anvil
 
-# terminal 2: initialize (deploy contracts, generate configs)
+# terminal 2
 npm run init:anvil
 
-# terminal 3: start backend
-npm run backend
-
-# terminal 4: start frontend
+# terminal 3
 npm run frontend
 ```
 
-## Scripts
+Open http://localhost:3000
 
-| Script | Description |
-|--------|-------------|
-| `npm run init:anvil` | Deploy contracts, generate merkle tree, configure backend |
-| `npm run init:sepolia` | Same for Sepolia testnet |
-| `npm test` | Run contract tests |
-| `npm run clean` | Clean build artifacts and generated files |
-| `npm run clean:generated` | Remove only generated files (deployment.json, merkle-output.json, backend/.env) |
-| `npm run docker:clean` | Stop containers and clean generated files |
+## Deployment Artifacts
+
+Generated files live in `deployments/<network>/` (gitignored):
+
+```
+deployments/
+  anvil/
+    deployment.json       # contract addresses, chain config
+    merkle-output.json    # dev variant (includes test wallet)
+  sepolia/
+    deployment.json
+    merkle-output.json    # prod variant
+```
+
+The frontend serves merkle data via an API route that reads `merkle-output.json` from
+disk. This file is ~265 MB and must be available on the filesystem at runtime.
 
 ## Environment Variables
 
-For production deployment, configure:
+See `.env.example`:
 
-| Variable | Description | Default |
+| Variable | Description | Used by |
 |----------|-------------|---------|
-| `BACKEND_PRIVATE_KEY` | Backend signer private key (no 0x prefix) | generated by init |
-| `MERKLE_DROP_ADDRESS` | Deployed MerkleDrop contract address | generated by init |
-| `CHAIN_ID` | EVM chain ID | `31337` |
-| `AUTHORIZATION_TTL` | Signature validity in seconds | `300` |
-| `NEXT_PUBLIC_BACKEND_URL` | Backend URL for frontend | `http://localhost:3001` |
-
-## Project Structure
-
-```
-├── contracts/              # solidity contracts
-│   ├── MerkleDrop.sol      # main airdrop contract
-│   └── NILToken.sol        # ERC20 token with minter role
-├── scripts/
-│   ├── init.ts             # full initialization script
-│   ├── docker-init.sh      # docker entrypoint
-│   ├── mock-snapshot.ts    # test airdrop data
-│   └── generate-merkle-tree.ts
-├── backend/                # authorization service
-│   └── src/
-│       ├── routes/authorize.ts   # sign authorizations
-│       ├── routes/eligibility.ts # check eligibility
-│       └── lib/cosmos.ts         # ADR-036 verification
-├── frontend/               # Next.js claim UI
-├── test/                   # contract tests
-├── Dockerfile.init         # init container
-└── docker-compose.yml
-```
-
-## Security
-
-- Merkle proof verifies claim eligibility on-chain
-- Backend signature binds cosmos address → EVM destination
-- Signature includes chainId, contract address, deadline (replay protection)
-- On-chain `claimed[index]` mapping prevents double claims
-- Trusted signer can be rotated via `setTrustedSigner()`
+| `SEPOLIA_RPC_URL` | Sepolia JSON-RPC endpoint | hardhat |
+| `PRIVATE_KEY` | Deployer private key | hardhat |
+| `NEXT_PUBLIC_SEPOLIA_RPC_URL` | Sepolia RPC for frontend | wagmi |
+| `FRONTEND_IMAGE` | Custom frontend Docker image | docker-compose |
