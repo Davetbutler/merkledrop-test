@@ -4,14 +4,17 @@ pragma solidity ^0.8.24;
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {CosmosVerifier} from "./lib/CosmosVerifier.sol";
 
 /// @title TrustlessMerkleDrop
 /// @notice Trustless airdrop contract that verifies Cosmos ADR-036 signatures on-chain
 /// @dev Users prove Cosmos address ownership directly to the contract without backend
-contract TrustlessMerkleDrop is Ownable, Pausable {
+contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
     using CosmosVerifier for bytes;
+    using SafeERC20 for IERC20;
 
     IERC20 public immutable token;
     bytes32 public immutable merkleRoot;
@@ -62,7 +65,8 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
         bytes calldata compressedPubkey,
         bytes calldata signature,
         string calldata cosmosAddress
-    ) external whenNotPaused {
+    ) external whenNotPaused nonReentrant {
+        if (destination == address(0)) revert ZeroAddress();
         if (claimed[index]) revert AlreadyClaimed(index);
         if (compressedPubkey.length != 33) revert InvalidPubkeyLength();
         if (signature.length != 64) revert InvalidSignatureLength();
@@ -79,7 +83,7 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
 
         // step 4: mark claimed and transfer
         claimed[index] = true;
-        token.transfer(destination, amount);
+        token.safeTransfer(destination, amount);
 
         emit Claimed(index, destination, cosmosAddress, amount);
     }
