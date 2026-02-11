@@ -2,24 +2,28 @@ import { NextResponse } from "next/server";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 
-export async function GET() {
-  // docker: shared volume mounted at public/data/
-  // local dev: scan per-network deployment directories
-  const paths = [
-    join(process.cwd(), "public", "data", "deployment.json"),
-    join(process.cwd(), "..", "deployments", "anvil", "deployment.json"),
-    join(process.cwd(), "..", "deployments", "sepolia", "deployment.json"),
-  ];
-
-  for (const path of paths) {
-    if (existsSync(path)) {
-      const data = JSON.parse(readFileSync(path, "utf-8"));
-      return NextResponse.json(data);
-    }
+function deploymentPath(): string | null {
+  const network = process.env.NEXT_PUBLIC_NETWORK;
+  if (network) {
+    const path = join(process.cwd(), "..", "deployments", network, "deployment.json");
+    return existsSync(path) ? path : null;
   }
 
-  return NextResponse.json(
-    { error: "Deployment configuration not found" },
-    { status: 404 }
-  );
+  // docker: shared volume mounted at public/data/
+  const dockerPath = join(process.cwd(), "public", "data", "deployment.json");
+  return existsSync(dockerPath) ? dockerPath : null;
+}
+
+export async function GET() {
+  const path = deploymentPath();
+  if (!path) {
+    const network = process.env.NEXT_PUBLIC_NETWORK;
+    const hint = network
+      ? `deployments/${network}/deployment.json not found. Run the deploy script first.`
+      : "Set NEXT_PUBLIC_NETWORK (e.g. mainnet-fork, mainnet) or mount via Docker volume.";
+    return NextResponse.json({ error: `Deployment configuration not found. ${hint}` }, { status: 404 });
+  }
+
+  const data = JSON.parse(readFileSync(path, "utf-8"));
+  return NextResponse.json(data);
 }

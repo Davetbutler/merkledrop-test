@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { TrustlessMerkleDrop, NILToken } from "../typechain-types";
+import { TrustlessMerkleDrop, MockERC20 } from "../typechain-types";
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { SignerWithAddress } from "@nomicfoundation/hardhat-ethers/signers";
 import {
@@ -12,7 +12,7 @@ import {
 } from "./helpers/cosmos-signer";
 
 describe("TrustlessMerkleDrop", function () {
-  let token: NILToken;
+  let token: MockERC20;
   let merkleDrop: TrustlessMerkleDrop;
   let owner: SignerWithAddress;
   let claimer: SignerWithAddress;
@@ -46,8 +46,8 @@ describe("TrustlessMerkleDrop", function () {
   });
 
   beforeEach(async function () {
-    const tokenFactory = await ethers.getContractFactory("NILToken");
-    token = (await tokenFactory.deploy()) as unknown as NILToken;
+    const tokenFactory = await ethers.getContractFactory("MockERC20");
+    token = (await tokenFactory.deploy()) as unknown as MockERC20;
     await token.waitForDeployment();
 
     const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
@@ -60,7 +60,9 @@ describe("TrustlessMerkleDrop", function () {
     merkleDropAddress = await merkleDrop.getAddress();
     networkChainId = (await ethers.provider.getNetwork()).chainId;
 
-    await token.setMinter(merkleDropAddress, true);
+    // mint tokens to the contract (simulates pre-funding)
+    const totalClaimable = BigInt(testAmount) + 500000000n + 2500000000n;
+    await token.mint(merkleDropAddress, totalClaimable);
   });
 
   describe("claim", function () {
@@ -360,17 +362,26 @@ describe("TrustlessMerkleDrop", function () {
       expect(await token.balanceOf(destination)).to.equal(testAmount);
     });
 
-    it("should fail when minter role is revoked", async function () {
-      await token.setMinter(await merkleDrop.getAddress(), false);
+    it("should fail when contract has insufficient balance", async function () {
+      // deploy a new merkleDrop with no funding
+      const emptyDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+      const emptyDrop = (await emptyDropFactory.deploy(
+        await token.getAddress(),
+        merkleRoot,
+        bech32Prefix
+      )) as unknown as TrustlessMerkleDrop;
+      await emptyDrop.waitForDeployment();
+      const emptyDropAddress = await emptyDrop.getAddress();
+      const emptyDropChainId = (await ethers.provider.getNetwork()).chainId;
 
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;
 
-      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, merkleDropAddress, networkChainId);
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, destination, emptyDropAddress, emptyDropChainId);
       const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
 
       await expect(
-        merkleDrop.claim(
+        emptyDrop.claim(
           testIndex,
           testAmount,
           proof,
@@ -379,7 +390,7 @@ describe("TrustlessMerkleDrop", function () {
           bytesToHex(signature),
           testKeyPair.cosmosAddress
         )
-      ).to.be.revertedWithCustomError(token, "NotMinter");
+      ).to.be.revertedWithCustomError(token, "ERC20InsufficientBalance");
     });
   });
 

@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {NILToken} from "./NILToken.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CosmosVerifier} from "./lib/CosmosVerifier.sol";
 
 /// @title TrustlessMerkleDrop
@@ -13,7 +13,7 @@ import {CosmosVerifier} from "./lib/CosmosVerifier.sol";
 contract TrustlessMerkleDrop is Ownable, Pausable {
     using CosmosVerifier for bytes;
 
-    NILToken public immutable token;
+    IERC20 public immutable token;
     bytes32 public immutable merkleRoot;
     string public bech32Prefix;
     mapping(uint256 => bool) public claimed;
@@ -30,8 +30,7 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
     error ZeroMerkleRoot();
     error EmptyPrefix();
 
-    /// @notice Initializes the TrustlessMerkleDrop contract
-    /// @param _token Address of the NIL token contract that will be minted on claims
+    /// @param _token Address of the NIL token contract (must be pre-funded)
     /// @param _merkleRoot Root of the merkle tree containing all valid claims
     /// @param _bech32Prefix The bech32 prefix for cosmos addresses (e.g., "nillion")
     constructor(
@@ -42,7 +41,7 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
         if (_token == address(0)) revert ZeroAddress();
         if (_merkleRoot == bytes32(0)) revert ZeroMerkleRoot();
         if (bytes(_bech32Prefix).length == 0) revert EmptyPrefix();
-        token = NILToken(_token);
+        token = IERC20(_token);
         merkleRoot = _merkleRoot;
         bech32Prefix = _bech32Prefix;
     }
@@ -78,9 +77,9 @@ contract TrustlessMerkleDrop is Ownable, Pausable {
         // step 3: verify cosmos signature
         _verifyCosmosSignature(cosmosAddress, destination, compressedPubkey, signature);
 
-        // step 4: mark claimed and mint
+        // step 4: mark claimed and transfer
         claimed[index] = true;
-        token.mint(destination, amount);
+        token.transfer(destination, amount);
 
         emit Claimed(index, destination, cosmosAddress, amount);
     }

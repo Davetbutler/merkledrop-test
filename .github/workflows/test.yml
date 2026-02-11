@@ -30,10 +30,9 @@ jobs:
       - name: Run tests
         run: npx hardhat test
 
-  integration:
-    name: Integration (snapshot, merkle, docker)
+  mainnet-fork:
+    name: Mainnet Fork E2E
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,34 +43,42 @@ jobs:
           node-version: "20"
           cache: "npm"
 
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Create snapshot
-        run: npm run create-snapshot
+      - name: Compile contracts
+        run: npx hardhat compile
 
-      - name: Generate merkle trees
-        run: npm run generate-merkle
+      - name: Start anvil fork
+        run: anvil --fork-url https://ethereum-rpc.publicnode.com --chain-id 31337 &
 
-      - name: Verify merkle output files
+      - name: Wait for anvil
         run: |
-          test -f deployments/anvil/merkle-output.json
-          test -f deployments/sepolia/merkle-output.json
+          for i in $(seq 1 30); do
+            if cast block-number --rpc-url http://127.0.0.1:8545 2>/dev/null; then
+              echo "Anvil is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Anvil failed to start"
+          exit 1
 
-      - name: Docker compose up
-        run: docker compose up --build -d
+      - name: Deploy to mainnet fork
+        run: npm run deploy:mainnet-fork
+        env:
+          NIL_TOKEN_ADDRESS: "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47"
 
-      - name: Verify init succeeded
-        run: |
-          exit_code=$(docker inspect --format='{{.State.ExitCode}}' nillion-merkledrop-init-1)
-          if [ "$exit_code" != "0" ]; then
-            echo "Init container failed with exit code $exit_code"
-            docker compose logs init
-            exit 1
-          fi
-          echo "Init container completed successfully"
+      - name: Install frontend dependencies
+        run: cd frontend && npm ci
 
-      - name: Verify frontend is healthy
+      - name: Start frontend
+        run: cd frontend && NEXT_PUBLIC_NETWORK=mainnet-fork npm run dev &
+
+      - name: Wait for frontend
         run: |
           for i in $(seq 1 30); do
             if curl -sf http://localhost:3000 > /dev/null 2>&1; then
@@ -82,7 +89,6 @@ jobs:
             sleep 2
           done
           echo "Frontend failed to start"
-          docker compose logs
           exit 1
 
       - name: Verify deployment API
@@ -93,7 +99,3 @@ jobs:
 
       - name: Run e2e claim tests
         run: npm run test:e2e
-
-      - name: Docker compose down
-        if: always()
-        run: docker compose down -v
