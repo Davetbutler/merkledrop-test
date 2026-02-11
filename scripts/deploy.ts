@@ -12,6 +12,7 @@ import {
 } from "./lib/deployment";
 
 const SNAPSHOT_PATH = "snapshot-balances.json";
+const DEFAULT_NIL_TOKEN = "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47";
 
 const ERC20_ABI = [
   "function balanceOf(address) view returns (uint256)",
@@ -83,10 +84,7 @@ async function main() {
     );
   }
 
-  const nilTokenAddress = process.env.NIL_TOKEN_ADDRESS;
-  if (!nilTokenAddress) {
-    throw new Error("NIL_TOKEN_ADDRESS env var is required (mainnet NIL token address)");
-  }
+  const nilTokenAddress = process.env.NIL_TOKEN_ADDRESS || DEFAULT_NIL_TOKEN;
 
   const tokenCode = await ethers.provider.getCode(nilTokenAddress);
   if (tokenCode === "0x") {

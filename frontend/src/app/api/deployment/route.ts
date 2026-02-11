@@ -20,7 +20,7 @@ export async function GET() {
     const network = process.env.NEXT_PUBLIC_NETWORK;
     const hint = network
       ? `deployments/${network}/deployment.json not found. Run the deploy script first.`
-      : "Set NEXT_PUBLIC_NETWORK (e.g. anvil, sepolia, mainnet-fork) or mount via Docker volume.";
+      : "Set NEXT_PUBLIC_NETWORK (e.g. mainnet-fork, mainnet) or mount via Docker volume.";
     return NextResponse.json({ error: `Deployment configuration not found. ${hint}` }, { status: 404 });
   }
 
