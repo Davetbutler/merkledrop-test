@@ -37,11 +37,12 @@ MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com docker compose up --build
 # terminal 1: start anvil fork
 npm run anvil:fork
 
-# terminal 2: deploy contracts
-NIL_TOKEN_ADDRESS=0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47 npm run deploy:mainnet-fork
+# terminal 2: prepare + deploy
+npm run prepare:mainnet-fork
+npm run deploy:mainnet-fork
 
 # terminal 3: start frontend
-NEXT_PUBLIC_NETWORK=mainnet-fork npm run frontend
+npm run frontend:mainnet-fork
 ```
 
 Open http://localhost:3000
@@ -66,13 +67,39 @@ ADDRESS=0x... npm run verify-claim:mainnet-fork
 
 ### Mainnet (production)
 
-Run the full pipeline (snapshot, merkle tree, contract deploy, fund) in a single command:
+The pipeline has two steps: **prepare** (snapshot + merkle tree) and **deploy** (contract + fund).
 
+Configure credentials in `.env` (see `.env.example`):
 ```bash
-MAINNET_RPC_URL=<url> PRIVATE_KEY=<key> npm run deploy:mainnet
+MAINNET_RPC_URL=<url>
+PRIVATE_KEY=<key>
+```
+
+Then run:
+```bash
+# step 1: prepare (no private key needed)
+npm run prepare:mainnet
+
+# step 2: deploy (needs private key + ETH)
+npm run deploy:mainnet
 ```
 
 The NIL token address (`0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47`) is hardcoded in the deploy script.
+
+#### Dry run
+
+Validate the full pipeline without sending any on-chain transactions:
+
+```bash
+# prepare runs normally (snapshot + merkle)
+npm run prepare:mainnet-fork
+
+# deploy simulates stages 3b–3c
+DRY_RUN=1 npm run deploy:mainnet-fork   # against a local fork
+npm run deploy:mainnet:dry-run           # against mainnet (read-only)
+```
+
+The prepare step runs normally. In deploy, stages 3b–3c (contract deploy, token transfer) are simulated — the script logs constructor args, estimated gas, and balance checks without submitting transactions.
 
 Each stage is resumable — delete the output file to re-run that stage:
 
@@ -86,6 +113,11 @@ After completion, verify:
 ```bash
 ADDRESS=0x... npm run verify-claim:mainnet
 ```
+
+Notes:
+- Units: snapshot and merkle amounts use `unil` (1 NIL = 1,000,000 unil). The NIL ERC20 on Ethereum is expected to have 6 decimals. The deploy script warns if token `decimals()` != 6 — ensure units align before funding.
+- Credentials: `deploy:mainnet` requires `PRIVATE_KEY`. The script fails early with a clear error if no signer is configured.
+- Bech32 prefix: the on-chain verifier expects `nillion` addresses. If the Cosmos HRP changes, the contract must be redeployed with the new prefix.
 
 ### Standalone scripts
 
@@ -129,5 +161,6 @@ The frontend API routes search for these in order:
 | `PRIVATE_KEY` | mainnet only | Deployer private key (must hold NIL + ETH) |
 | `NILLION_API_URL` | no | Nillion REST API (default: `https://nillion-api.polkachu.com`) |
 | `SNAPSHOT_HEIGHT` | no | Pin snapshot to a specific block height |
+| `DRY_RUN` | no | Simulate stages 3b–3c without sending transactions |
 | `FRONTEND_IMAGE` | no | Custom frontend Docker image |
-| `NEXT_PUBLIC_NETWORK` | local dev | Network for frontend (`mainnet-fork` or `mainnet`) |
+| `NEXT_PUBLIC_NETWORK` | no | Set by `npm run frontend` / `frontend:mainnet-fork` — tells the frontend which `deployments/<network>/` to read |

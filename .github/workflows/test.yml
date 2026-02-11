@@ -67,16 +67,17 @@ jobs:
           echo "Anvil failed to start"
           exit 1
 
+      - name: Prepare merkle data
+        run: npm run prepare:mainnet-fork
+
       - name: Deploy to mainnet fork
         run: npm run deploy:mainnet-fork
-        env:
-          NIL_TOKEN_ADDRESS: "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47"
 
       - name: Install frontend dependencies
         run: cd frontend && npm ci
 
       - name: Start frontend
-        run: cd frontend && NEXT_PUBLIC_NETWORK=mainnet-fork npm run dev &
+        run: npm run frontend:mainnet-fork &
 
       - name: Wait for frontend
         run: |

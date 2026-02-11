@@ -256,6 +256,25 @@ describe("TrustlessMerkleDrop", function () {
       ).to.be.revertedWithCustomError(merkleDrop, "EnforcedPause");
     });
 
+    it("should reject zero destination address", async function () {
+      const proof = tree.getProof(testIndex);
+
+      const message = buildClaimMessage(testKeyPair.cosmosAddress, ethers.ZeroAddress, merkleDropAddress, networkChainId);
+      const { signature, pubkey } = await signAdr036Message(testKeyPair, message);
+
+      await expect(
+        merkleDrop.claim(
+          testIndex,
+          testAmount,
+          proof,
+          ethers.ZeroAddress,
+          bytesToHex(pubkey),
+          bytesToHex(signature),
+          testKeyPair.cosmosAddress
+        )
+      ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
+    });
+
     it("should reject invalid pubkey length", async function () {
       const proof = tree.getProof(testIndex);
       const destination = claimer.address;

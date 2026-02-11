@@ -21,6 +21,9 @@ done
 # small delay for anvil to stabilize
 sleep 2
 
+echo "Running prepare pipeline..."
+npx hardhat run scripts/prepare.ts --network "$NETWORK"
+
 echo "Running deploy pipeline..."
 npx hardhat run scripts/deploy.ts --network "$NETWORK"
 

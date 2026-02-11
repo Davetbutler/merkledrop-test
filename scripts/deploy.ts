@@ -1,5 +1,4 @@
 import { ethers, network } from "hardhat";
-import { execSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
 import { MerkleOutput } from "./types";
 import {
@@ -11,12 +10,12 @@ import {
   networkDir,
 } from "./lib/deployment";
 
-const SNAPSHOT_PATH = "snapshot-balances.json";
 const DEFAULT_NIL_TOKEN = "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47";
 
 const ERC20_ABI = [
   "function balanceOf(address) view returns (uint256)",
   "function transfer(address to, uint256 amount) returns (bool)",
+  "function decimals() view returns (uint8)",
 ];
 
 // common storage slots for ERC20 _balances mapping
@@ -71,10 +70,27 @@ async function setERC20Balance(
 
 async function main() {
   const isFork = network.name === "mainnet-fork";
-  console.log(`=== Mainnet Deploy Pipeline${isFork ? " (fork)" : ""} ===\n`);
+  const dryRun = !!process.env.DRY_RUN;
+  console.log(`=== Mainnet Deploy Pipeline${isFork ? " (fork)" : ""}${dryRun ? " [DRY RUN]" : ""} ===\n`);
+  if (dryRun) {
+    console.log("Dry-run mode: validation runs normally; stages 3b–3c will be simulated.\n");
+  }
+
+  // --- load merkle output (must exist — run prepare first) ---
+  const merklePath = merkleOutputPath();
+  if (!existsSync(merklePath)) {
+    throw new Error(
+      `${merklePath} not found — run prepare first:\n` +
+        `  npx hardhat run scripts/prepare.ts --network ${network.name}`
+    );
+  }
+
+  const merkleOutput: MerkleOutput = JSON.parse(readFileSync(merklePath, "utf-8"));
+  console.log(`Merkle root: ${merkleOutput.root}`);
+  console.log(`Proofs: ${merkleOutput.proofs.length} entries`);
 
   // --- stage 0: validate prerequisites ---
-  console.log("--- Stage 0: Validate Prerequisites ---");
+  console.log("\n--- Stage 0: Validate Prerequisites ---");
 
   const chainId = (await ethers.provider.getNetwork()).chainId;
   if (chainId !== 1n && !isFork) {
@@ -84,14 +100,20 @@ async function main() {
     );
   }
 
-  const nilTokenAddress = process.env.NIL_TOKEN_ADDRESS || DEFAULT_NIL_TOKEN;
+  const nilTokenAddress = DEFAULT_NIL_TOKEN;
 
   const tokenCode = await ethers.provider.getCode(nilTokenAddress);
   if (tokenCode === "0x") {
-    throw new Error(`no contract found at NIL_TOKEN_ADDRESS=${nilTokenAddress}`);
+    throw new Error(`no contract found at ${nilTokenAddress}`);
   }
 
-  const [deployer] = await ethers.getSigners();
+  const signers = await ethers.getSigners();
+  if (signers.length === 0) {
+    throw new Error(
+      "no signer configured — set PRIVATE_KEY in env or hardhat network config"
+    );
+  }
+  const [deployer] = signers;
   console.log(`Deployer:  ${deployer.address}`);
   console.log(`Network:   ${network.name} (chain ${chainId})`);
   console.log(`NIL token: ${nilTokenAddress}`);
@@ -106,48 +128,17 @@ async function main() {
   const nilBalance: bigint = await token.balanceOf(deployer.address);
   console.log(`NIL balance: ${nilBalance}`);
 
-  // --- stage 1: snapshot (resumable) ---
-  console.log("\n--- Stage 1: Snapshot ---");
-
-  if (existsSync(SNAPSHOT_PATH)) {
-    console.log(`${SNAPSHOT_PATH} exists, skipping snapshot`);
-  } else {
-    console.log("fetching snapshot from Nillion chain...");
-    const envArgs: string[] = [];
-    if (process.env.NILLION_API_URL) {
-      envArgs.push(`--api ${process.env.NILLION_API_URL}`);
+  // optional sanity: warn if token decimals are not 6 (expected for NIL vs unil 1e6)
+  try {
+    const dec: number = await token.decimals();
+    if (dec !== 6) {
+      console.log(
+        `WARNING: token decimals=${dec} (snapshot/amounts assume 6). Ensure units match.`,
+      );
     }
-    if (process.env.SNAPSHOT_HEIGHT) {
-      envArgs.push(`--height ${process.env.SNAPSHOT_HEIGHT}`);
-    }
-    execSync(`npx ts-node scripts/parse-snapshot.ts ${envArgs.join(" ")}`, {
-      stdio: "inherit",
-    });
-    if (!existsSync(SNAPSHOT_PATH)) {
-      throw new Error(`expected ${SNAPSHOT_PATH} after snapshot, but file not found`);
-    }
+  } catch {
+    // non-standard token ABI; skip decimals check
   }
-
-  // --- stage 2: merkle tree (resumable) ---
-  console.log("\n--- Stage 2: Merkle Tree ---");
-
-  const merklePath = merkleOutputPath();
-  if (existsSync(merklePath)) {
-    console.log(`${merklePath} exists, skipping merkle generation`);
-  } else {
-    console.log("generating merkle tree...");
-    execSync(
-      `npx ts-node scripts/generate-merkle-tree.ts ${SNAPSHOT_PATH}${isFork ? " --include-test-address" : ""} --output ${merklePath}`,
-      { stdio: "inherit" }
-    );
-    if (!existsSync(merklePath)) {
-      throw new Error(`expected ${merklePath} after generation, but file not found`);
-    }
-  }
-
-  const merkleOutput: MerkleOutput = JSON.parse(readFileSync(merklePath, "utf-8"));
-  console.log(`Merkle root: ${merkleOutput.root}`);
-  console.log(`Proofs: ${merkleOutput.proofs.length} entries`);
 
   // --- stage 3: contract deployment (resumable) ---
   console.log("\n--- Stage 3: Contract Deployment ---");
@@ -175,6 +166,23 @@ async function main() {
     }
     merkleDropAddress = existing.merkleDrop;
     console.log(`TrustlessMerkleDrop (existing): ${merkleDropAddress}`);
+  } else if (dryRun) {
+    console.log("[DRY RUN] Would deploy TrustlessMerkleDrop with:");
+    console.log(`  token:        ${nilTokenAddress}`);
+    console.log(`  merkleRoot:   ${merkleOutput.root}`);
+    console.log(`  bech32Prefix: ${BECH32_PREFIX}`);
+    const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+    const deployTx = await merkleDropFactory.getDeployTransaction(
+      nilTokenAddress,
+      merkleOutput.root,
+      BECH32_PREFIX,
+    );
+    const estimatedGas = await ethers.provider.estimateGas({
+      ...deployTx,
+      from: deployer.address,
+    });
+    console.log(`  estimated gas: ${estimatedGas}`);
+    merkleDropAddress = "0x" + "0".repeat(40);
   } else {
     const merkleDropFactory = (
       await ethers.getContractFactory("TrustlessMerkleDrop")
@@ -189,47 +197,65 @@ async function main() {
     console.log(`TrustlessMerkleDrop (deployed): ${merkleDropAddress}`);
   }
 
-  // save deployment before funding so address isn't lost if transfer fails
-  saveDeployment({
-    token: nilTokenAddress,
-    merkleDrop: merkleDropAddress,
-    merkleRoot: merkleOutput.root,
-    bech32Prefix: BECH32_PREFIX,
-    chainId: chainId.toString(),
-    deployer: deployer.address,
-  });
+  if (!dryRun) {
+    // save deployment before funding so address isn't lost if transfer fails
+    saveDeployment({
+      token: nilTokenAddress,
+      merkleDrop: merkleDropAddress,
+      merkleRoot: merkleOutput.root,
+      bech32Prefix: BECH32_PREFIX,
+      chainId: chainId.toString(),
+      deployer: deployer.address,
+    });
+  }
 
   // 3c: fund the contract with NIL tokens
   console.log("\n--- Stage 3c: Fund Contract ---");
   const totalClaimable = merkleOutput.proofs.reduce(
     (sum, p) => sum + BigInt(p.amount), 0n
   );
-  const contractBalance: bigint = await token.balanceOf(merkleDropAddress);
 
-  if (contractBalance >= totalClaimable) {
-    console.log(`Contract already funded (${contractBalance} >= ${totalClaimable}), skipping`);
-  } else {
-    const needed = totalClaimable - contractBalance;
-
-    // on fork, give deployer tokens via storage manipulation if needed
-    if (isFork && nilBalance < needed) {
-      console.log("Fork: deployer has insufficient NIL, setting balance via storage...");
-      await setERC20Balance(nilTokenAddress, deployer.address, needed);
-    } else if (nilBalance < needed) {
-      throw new Error(
-        `deployer has ${nilBalance} NIL but needs ${needed} to fund the contract`
-      );
+  if (dryRun) {
+    console.log("[DRY RUN] Would transfer NIL to MerkleDrop contract:");
+    console.log(`  total claimable: ${totalClaimable}`);
+    console.log(`  deployer NIL balance: ${nilBalance}`);
+    if (nilBalance >= totalClaimable) {
+      console.log("  deployer has sufficient balance");
+    } else {
+      console.log(`  WARNING: deployer is short by ${totalClaimable - nilBalance} NIL`);
     }
+  } else {
+    const contractBalance: bigint = await token.balanceOf(merkleDropAddress);
 
-    const tx = await token.transfer(merkleDropAddress, needed);
-    await tx.wait();
-    console.log(`Transferred ${needed} NIL to ${merkleDropAddress}`);
+    if (contractBalance >= totalClaimable) {
+      console.log(`Contract already funded (${contractBalance} >= ${totalClaimable}), skipping`);
+    } else {
+      const needed = totalClaimable - contractBalance;
+
+      // on fork, give deployer tokens via storage manipulation if needed
+      if (isFork && nilBalance < needed) {
+        console.log("Fork: deployer has insufficient NIL, setting balance via storage...");
+        await setERC20Balance(nilTokenAddress, deployer.address, needed);
+      } else if (nilBalance < needed) {
+        throw new Error(
+          `deployer has ${nilBalance} NIL but needs ${needed} to fund the contract`
+        );
+      }
+
+      const tx = await token.transfer(merkleDropAddress, needed);
+      await tx.wait();
+      console.log(`Transferred ${needed} NIL to ${merkleDropAddress}`);
+    }
   }
 
-  console.log("\n=== Mainnet Deploy Complete ===");
-  console.log("\nOutput files:");
-  console.log(`  ${merkleOutputPath()}`);
-  console.log(`  ${networkDir()}/deployment.json`);
+  if (dryRun) {
+    console.log("\n=== Dry Run Complete — no transactions were sent ===");
+  } else {
+    console.log("\n=== Mainnet Deploy Complete ===");
+    console.log("\nOutput files:");
+    console.log(`  ${merkleOutputPath()}`);
+    console.log(`  ${networkDir()}/deployment.json`);
+  }
 }
 
 main().catch((error) => {
