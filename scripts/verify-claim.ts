@@ -1,6 +1,10 @@
 import { ethers } from "hardhat";
 import { loadDeployment } from "./lib/deployment";
 
+const ERC20_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+];
+
 async function main() {
   const address = process.env.ADDRESS;
   if (!address) {
@@ -14,7 +18,7 @@ async function main() {
     process.exit(1);
   }
 
-  const token = await ethers.getContractAt("NILToken", deployment.token);
+  const token = new ethers.Contract(deployment.token, ERC20_ABI, ethers.provider);
   const balance = await token.balanceOf(address);
 
   console.log(`Token:   ${deployment.token}`);

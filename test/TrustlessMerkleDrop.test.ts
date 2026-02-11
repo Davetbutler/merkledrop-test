@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { TrustlessMerkleDrop, NILToken } from "../typechain-types";
+import { TrustlessMerkleDrop, MockERC20 } from "../typechain-types";
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { SignerWithAddress } from "@nomicfoundation/hardhat-ethers/signers";
 import {
@@ -12,7 +12,7 @@ import {
 } from "./helpers/cosmos-signer";
 
 describe("TrustlessMerkleDrop", function () {
-  let token: NILToken;
+  let token: MockERC20;
   let merkleDrop: TrustlessMerkleDrop;
   let owner: SignerWithAddress;
   let claimer: SignerWithAddress;
@@ -46,8 +46,8 @@ describe("TrustlessMerkleDrop", function () {
   });
 
   beforeEach(async function () {
-    const tokenFactory = await ethers.getContractFactory("NILToken");
-    token = (await tokenFactory.deploy()) as unknown as NILToken;
+    const tokenFactory = await ethers.getContractFactory("MockERC20");
+    token = (await tokenFactory.deploy()) as unknown as MockERC20;
     await token.waitForDeployment();
 
     const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
@@ -61,11 +61,8 @@ describe("TrustlessMerkleDrop", function () {
     networkChainId = (await ethers.provider.getNetwork()).chainId;
 
     // mint tokens to the contract (simulates pre-funding)
-    const minterRole = await token.MINTER_ROLE();
-    await token.grantRole(minterRole, owner.address);
     const totalClaimable = BigInt(testAmount) + 500000000n + 2500000000n;
     await token.mint(merkleDropAddress, totalClaimable);
-    await token.revokeRole(minterRole, owner.address);
   });
 
   describe("claim", function () {
