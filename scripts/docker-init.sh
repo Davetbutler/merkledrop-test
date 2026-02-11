@@ -34,7 +34,8 @@ ln -sf /app/output/merkle-output.json /app/merkle-output.json
 echo "Running init script..."
 npx hardhat run scripts/init.ts --network "$NETWORK"
 
-# copy deployment config to mounted volume
+# copy deployment configs to mounted volume
 cp deployment.json /app/output/
+cp "${NETWORK}.deployment.json" /app/output/ 2>/dev/null || true
 
 echo "Init complete"

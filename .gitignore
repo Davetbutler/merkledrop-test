@@ -11,5 +11,6 @@ merkle-output.json
 merkle-output-dev.json
 merkle-output-prod.json
 deployment.json
+*.deployment.json
 snapshot-balances.json
 .idea/

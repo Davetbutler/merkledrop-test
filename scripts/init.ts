@@ -1,60 +1,64 @@
-import { ethers } from "hardhat";
-import { readFileSync, writeFileSync } from "fs";
+import { ethers, network } from "hardhat";
+import { readFileSync } from "fs";
 import { MerkleOutput } from "./types";
-
-const BECH32_PREFIX = "nillion";
+import { BECH32_PREFIX, loadDeployment, saveDeployment, isDeployed } from "./lib/deployment";
 
 async function main() {
   console.log("=== Trustless MerkleDrop Initialization ===\n");
 
-  // TODO: verify deployer is the intended address before production deployment.
-  // the deployer becomes the contract owner (can pause/unpause the merkle drop).
   const [deployer] = await ethers.getSigners();
-  console.log("Deployer:", deployer.address);
+  const chainId = (await ethers.provider.getNetwork()).chainId.toString();
+  console.log(`Deployer: ${deployer.address}`);
+  console.log(`Network: ${network.name} (chain ${chainId})`);
 
-  // step 1: read pre-generated merkle tree
-  console.log("\n--- Step 1: Merkle Tree ---");
+  const existing = loadDeployment();
+
+  // phase 1: deploy token
+  // always deploy on anvil (fresh chain), reuse on other networks
+  console.log("\n--- Phase 1: Deploy Token ---");
+  let tokenAddress: string;
+
+  if (network.name !== "anvil" && existing?.token && await isDeployed(existing.token)) {
+    tokenAddress = existing.token;
+    console.log(`NILToken (existing): ${tokenAddress}`);
+  } else {
+    const tokenFactory = await ethers.getContractFactory("NILToken");
+    const token = await tokenFactory.deploy();
+    await token.waitForDeployment();
+    tokenAddress = await token.getAddress();
+    console.log(`NILToken (deployed): ${tokenAddress}`);
+  }
+
+  // phase 2: deploy merkle drop (always deploy fresh in init)
+  console.log("\n--- Phase 2: Deploy MerkleDrop ---");
   const merkleOutput: MerkleOutput = JSON.parse(readFileSync("merkle-output.json", "utf-8"));
-  const merkleRoot = merkleOutput.root;
-  console.log("Merkle root:", merkleRoot);
+  console.log(`Merkle root: ${merkleOutput.root}`);
   console.log(`Proofs: ${merkleOutput.proofs.length} entries`);
 
-  // step 2: deploy contracts
-  console.log("\n--- Step 2: Deploy Contracts ---");
-
-  const tokenFactory = await ethers.getContractFactory("NILToken");
-  const token = await tokenFactory.deploy();
-  await token.waitForDeployment();
-  const tokenAddress = await token.getAddress();
-  console.log("NILToken:", tokenAddress);
-
   const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
-  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot, BECH32_PREFIX);
+  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleOutput.root, BECH32_PREFIX);
   await merkleDrop.waitForDeployment();
   const merkleDropAddress = await merkleDrop.getAddress();
-  console.log("TrustlessMerkleDrop:", merkleDropAddress);
+  console.log(`TrustlessMerkleDrop (deployed): ${merkleDropAddress}`);
 
-  await token.setMinter(merkleDropAddress, true);
-  console.log("TrustlessMerkleDrop set as minter");
+  // phase 3: grant minter
+  console.log("\n--- Phase 3: Grant Minter ---");
+  const token = await ethers.getContractAt("NILToken", tokenAddress);
+  const tx = await token.setMinter(merkleDropAddress, true);
+  await tx.wait();
+  console.log("Minter granted");
 
-  // step 3: write deployment file
-  console.log("\n--- Step 3: Deployment Config ---");
-  const chainId = (await ethers.provider.getNetwork()).chainId.toString();
-
-  const deployment = {
+  // write deployment config
+  saveDeployment({
     token: tokenAddress,
     merkleDrop: merkleDropAddress,
-    merkleRoot,
+    merkleRoot: merkleOutput.root,
     bech32Prefix: BECH32_PREFIX,
     chainId,
     deployer: deployer.address,
-  };
-
-  writeFileSync("deployment.json", JSON.stringify(deployment, null, 2));
-  console.log("Written: deployment.json");
+  });
 
   console.log("\n=== Initialization Complete ===");
-  console.log("\nThis is a trustless deployment - no backend required!");
   console.log("\nNext steps:");
   console.log("1. Start frontend: npm run frontend");
 }
