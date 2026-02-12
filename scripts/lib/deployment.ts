@@ -21,7 +21,7 @@ export function networkDeploymentPath(): string {
 }
 
 export function merkleOutputPath(): string {
-  return `${networkDir()}/merkle-output.json`;
+  return `${networkDir()}/merkle-output.${network.name}.json`;
 }
 
 export function loadDeployment(): Deployment | null {

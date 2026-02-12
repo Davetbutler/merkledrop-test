@@ -29,6 +29,6 @@ npx hardhat run scripts/deploy.ts --network "$NETWORK"
 
 # copy results to shared volume for frontend
 cp "$DEPLOY_DIR/deployment.json" /app/shared/
-cp "$DEPLOY_DIR/merkle-output.json" /app/shared/
+cp "$DEPLOY_DIR"/merkle-output.*.json /app/shared/merkle-output.json
 
 echo "Init complete"

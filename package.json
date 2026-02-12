@@ -9,7 +9,7 @@
     "test:e2e": "npx tsx node_modules/.bin/_mocha --timeout 30000 e2e/claim.test.ts",
     "clean": "hardhat clean && npm run clean:generated",
     "clean:hardhat": "hardhat clean",
-    "clean:generated": "rm -rf deployments/*/deployment.json deployments/*/merkle-output.json snapshot-balances.json",
+    "clean:generated": "rm -rf deployments/*/deployment.json deployments/*/merkle-output.*.json snapshot-balances.*.json",
     "create-snapshot": "npx ts-node scripts/parse-snapshot.ts",
     "generate-merkle": "npx ts-node scripts/generate-merkle-tree.ts",
     "anvil:fork": "anvil --fork-url ${MAINNET_RPC_URL:-https://ethereum-rpc.publicnode.com} --chain-id 31337",

@@ -3,7 +3,7 @@ import { execSync } from "child_process";
 import { existsSync } from "fs";
 import { merkleOutputPath } from "./lib/deployment";
 
-const SNAPSHOT_PATH = "snapshot-balances.json";
+const SNAPSHOT_PATH = `snapshot-balances.${network.name}.json`;
 
 async function main() {
   const isFork = network.name === "dev";
@@ -23,6 +23,7 @@ async function main() {
     if (process.env.SNAPSHOT_HEIGHT) {
       envArgs.push(`--height ${process.env.SNAPSHOT_HEIGHT}`);
     }
+    envArgs.push(`--output ${SNAPSHOT_PATH}`);
     execSync(`npx ts-node scripts/parse-snapshot.ts ${envArgs.join(" ")}`, {
       stdio: "inherit",
     });

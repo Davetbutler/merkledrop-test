@@ -6,7 +6,7 @@ const config: HardhatUserConfig = {
   solidity: "0.8.24",
   networks: {
     mainnet: {
-      url: process.env.MAINNET_RPC_URL || "",
+      url: process.env.MAINNET_RPC_URL || "https://ethereum-rpc.publicnode.com",
       accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : [],
     },
     "dev": {
