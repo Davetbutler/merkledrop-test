@@ -24,7 +24,10 @@ cd frontend && npm install && cd ..
 
 Runs an anvil fork of mainnet, deploys the MerkleDrop contract, and starts the frontend.
 
-**Docker (recommended):**
+**Docker:**
+
+> Note: the snapshot and merkle tree are generated in the containers and will not be preserved.
+
 ```bash
 # with .env containing MAINNET_RPC_URL
 docker compose up --build
@@ -34,6 +37,9 @@ MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com docker compose up --build
 ```
 
 **Manual (without Docker):**
+
+> Note: the snapshot and merkle tree are generated on the host machine and will be preserved.
+
 ```bash
 # terminal 1: start anvil fork
 npm run anvil:fork
@@ -41,13 +47,13 @@ npm run anvil:fork
 # terminal 2: prepare + deploy
 
 # generate snapshot and merkle tree
-npm run prepare:mainnet-fork
+npm run prepare:dev
 
 # deploy contract
-npm run deploy:mainnet-fork
+npm run deploy:dev
 
 # terminal 3: start frontend
-npm run frontend:mainnet-fork
+npm run frontend:dev
 ```
 
 Open http://localhost:3000
@@ -65,9 +71,15 @@ This derives to `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` which is includ
 - Chain ID: `31337`
 - Currency: `ETH`
 
+**Go through the claim process in the frontend**
+
+- connect keplr, evm wallet.
+- approve a tx with keplr
+- approve the evm tx
+
 After claiming, verify the token balance (uses the default anvil account):
 ```bash
-npm run verify-claim:mainnet-fork
+npm run verify-claim:dev
 ```
 
 ### Mainnet (production)
@@ -97,18 +109,11 @@ The NIL token address (`0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47`) is hardcode
 
 #### Dry run
 
-Validate the full pipeline without sending any on-chain transactions:
+Run the deploy step with `DRY_RUN=1` to simulate stages 3b–3c (contract deploy, token transfer) without sending transactions. The script logs constructor args, estimated gas, and balance checks.
 
 ```bash
-# prepare runs normally (snapshot + merkle)
-npm run prepare:mainnet-fork
-
-# deploy simulates stages 3b–3c
-DRY_RUN=1 npm run deploy:mainnet-fork   # against a local fork
-npm run deploy:mainnet:dry-run           # against mainnet (read-only)
+npm run deploy:mainnet:dry-run
 ```
-
-The prepare step runs normally. In deploy, stages 3b–3c (contract deploy, token transfer) are simulated — the script logs constructor args, estimated gas, and balance checks without submitting transactions.
 
 Each stage is resumable — delete the output file to re-run that stage:
 
@@ -144,18 +149,12 @@ deployments/
   mainnet/
     deployment.json       # contract addresses, chain config
     merkle-output.json    # merkle root + proofs
-  mainnet-fork/
+  dev/
     deployment.json
     merkle-output.json
 ```
 
-The frontend needs two files per network:
-- **`deployment.json`** — contract addresses, chain ID, merkle root
-- **`merkle-output.json`** — merkle root + proofs array
-
-The frontend API routes search for these in order:
-1. `public/data/` (Docker volume mount)
-2. `../deployments/<NEXT_PUBLIC_NETWORK>/` (local dev via env var)
+The deploy script copies these to `frontend/public/data/` so the frontend can serve them. The frontend always reads from `public/data/` — in Docker this is a volume mount, in local dev it's populated by the deploy script.
 
 ## Environment Variables
 
@@ -167,4 +166,4 @@ The frontend API routes search for these in order:
 | `SNAPSHOT_HEIGHT` | no | Pin snapshot to a specific block height |
 | `DRY_RUN` | no | Simulate stages 3b–3c without sending transactions |
 | `FRONTEND_IMAGE` | no | Custom frontend Docker image |
-| `NEXT_PUBLIC_NETWORK` | no | Set by `npm run frontend` / `frontend:mainnet-fork` — tells the frontend which `deployments/<network>/` to read |
+| `NEXT_PUBLIC_NETWORK` | no | Chain selection for wagmi (`mainnet` or `dev`). Set by npm scripts / Docker build arg |

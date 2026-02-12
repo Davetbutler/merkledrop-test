@@ -14,14 +14,14 @@
     "generate-merkle": "npx ts-node scripts/generate-merkle-tree.ts",
     "anvil:fork": "anvil --fork-url ${MAINNET_RPC_URL:-https://ethereum-rpc.publicnode.com} --chain-id 31337",
     "frontend": "cd frontend && NEXT_PUBLIC_NETWORK=mainnet npm run dev",
-    "frontend:mainnet-fork": "cd frontend && NEXT_PUBLIC_NETWORK=mainnet-fork npm run dev",
+    "frontend:dev": "cd frontend && NEXT_PUBLIC_NETWORK=dev npm run dev",
     "prepare:mainnet": "hardhat run scripts/prepare.ts --network mainnet",
-    "prepare:mainnet-fork": "hardhat run scripts/prepare.ts --network mainnet-fork",
+    "prepare:dev": "hardhat run scripts/prepare.ts --network dev",
     "deploy:mainnet": "hardhat run scripts/deploy.ts --network mainnet",
     "deploy:mainnet:dry-run": "DRY_RUN=1 hardhat run scripts/deploy.ts --network mainnet",
-    "deploy:mainnet-fork": "hardhat run scripts/deploy.ts --network mainnet-fork",
+    "deploy:dev": "hardhat run scripts/deploy.ts --network dev",
     "verify-claim:mainnet": "hardhat run scripts/verify-claim.ts --network mainnet",
-    "verify-claim:mainnet-fork": "ADDRESS=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 hardhat run scripts/verify-claim.ts --network mainnet-fork"
+    "verify-claim:dev": "ADDRESS=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 hardhat run scripts/verify-claim.ts --network dev"
   },
   "repository": {
     "type": "git",

@@ -5,12 +5,12 @@ WORKDIR /app
 RUN apk add --no-cache python3 make g++
 
 COPY package*.json ./
-RUN npm ci
+RUN npm install
 
 COPY . .
 
-ARG NEXT_PUBLIC_BACKEND_URL
-ENV NEXT_PUBLIC_BACKEND_URL=$NEXT_PUBLIC_BACKEND_URL
+ARG NEXT_PUBLIC_NETWORK=dev
+ENV NEXT_PUBLIC_NETWORK=$NEXT_PUBLIC_NETWORK
 
 RUN npm run build
 

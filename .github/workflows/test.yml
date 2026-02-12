@@ -30,7 +30,7 @@ jobs:
       - name: Run tests
         run: npx hardhat test
 
-  mainnet-fork:
+  dev:
     name: Mainnet Fork E2E
     runs-on: ubuntu-latest
     steps:
@@ -68,16 +68,16 @@ jobs:
           exit 1
 
       - name: Prepare merkle data
-        run: npm run prepare:mainnet-fork
+        run: npm run prepare:dev
 
       - name: Deploy to mainnet fork
-        run: npm run deploy:mainnet-fork
+        run: npm run deploy:dev
 
       - name: Install frontend dependencies
-        run: cd frontend && npm ci
+        run: cd frontend && npm install
 
       - name: Start frontend
-        run: npm run frontend:mainnet-fork &
+        run: npm run frontend:dev &
 
       - name: Wait for frontend
         run: |
@@ -100,3 +100,37 @@ jobs:
 
       - name: Run e2e claim tests
         run: npm run test:e2e
+
+  docker-compose:
+    name: Docker Compose E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start services
+        run: docker compose up --build -d
+
+      - name: Wait for frontend
+        run: |
+          for i in $(seq 1 120); do
+            if curl -sf http://localhost:3000 > /dev/null 2>&1; then
+              echo "Frontend is ready"
+              exit 0
+            fi
+            echo "Attempt $i, retrying..."
+            sleep 5
+          done
+          echo "Frontend failed to start"
+          docker compose logs
+          exit 1
+
+      - name: Verify deployment API
+        run: curl -sf http://localhost:3000/api/deployment | jq .
+
+      - name: Verify merkle API
+        run: curl -sf http://localhost:3000/api/merkle | jq .
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs

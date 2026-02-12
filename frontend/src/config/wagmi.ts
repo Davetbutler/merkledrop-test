@@ -5,14 +5,14 @@ import { createModal, getDefaultConfig } from "@rabby-wallet/rabbykit";
 const network = process.env.NEXT_PUBLIC_NETWORK;
 
 const chainConfigs = {
-  // mainnet-fork uses anvil --fork-url <rpc> --chain-id 31337
-  "mainnet-fork": { chains: [anvil] as const, transports: { [anvil.id]: http("http://127.0.0.1:8545") } },
+  // dev uses anvil --fork-url <rpc> --chain-id 31337
+  "dev": { chains: [anvil] as const, transports: { [anvil.id]: http("http://127.0.0.1:8545") } },
   mainnet: { chains: [mainnet] as const, transports: { [mainnet.id]: http(process.env.NEXT_PUBLIC_MAINNET_RPC_URL || undefined) } },
 } as const;
 
 const selected = network && network in chainConfigs
   ? chainConfigs[network as keyof typeof chainConfigs]
-  : chainConfigs["mainnet-fork"];
+  : chainConfigs["dev"];
 
 export const config = createConfig(
   getDefaultConfig({

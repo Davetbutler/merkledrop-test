@@ -6,7 +6,7 @@ import { merkleOutputPath } from "./lib/deployment";
 const SNAPSHOT_PATH = "snapshot-balances.json";
 
 async function main() {
-  const isFork = network.name === "mainnet-fork";
+  const isFork = network.name === "dev";
   console.log(`=== Prepare Pipeline${isFork ? " (fork)" : ""} ===\n`);
 
   // --- stage 1: snapshot (resumable) ---

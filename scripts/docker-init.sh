@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-NETWORK="${NETWORK:-mainnet-fork}"
+NETWORK="${NETWORK:-dev}"
 DEPLOY_DIR="deployments/${NETWORK}"
 
 echo "=== Nilchain Drop Init Container (network: $NETWORK) ==="
