@@ -3,9 +3,9 @@ volumes:
 
 services:
   anvil:
-    image: ghcr.io/foundry-rs/foundry:latest
+    image: ghcr.io/foundry-rs/foundry:stable
     entrypoint: ["anvil"]
-    command: ["--fork-url", "${MAINNET_RPC_URL}", "--host", "0.0.0.0", "--chain-id", "31337"]
+    command: ["--fork-url", "${MAINNET_RPC_URL:-https://ethereum-rpc.publicnode.com}", "--host", "0.0.0.0", "--chain-id", "31337"]
     ports:
       - "8545:8545"
     healthcheck:
@@ -21,8 +21,8 @@ services:
       context: .
       dockerfile: Dockerfile.init
     environment:
-      - NETWORK=mainnet-fork
-      - NIL_TOKEN_ADDRESS=0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47
+      - NETWORK=dev
+      - FORK_RPC_URL=http://anvil:8545
     volumes:
       - shared-data:/app/shared
     depends_on:
@@ -34,8 +34,8 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    environment:
-      - NEXT_PUBLIC_NETWORK=mainnet-fork
+      args:
+        NEXT_PUBLIC_NETWORK: dev
     ports:
       - "3000:3000"
     volumes:

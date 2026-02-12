@@ -227,10 +227,11 @@ async function fetchUnbonding(api: string, validators: string[], headers?: Recor
   return unbonding;
 }
 
-function parseArgs(): { api: string; minBalance: bigint; height: string | null } {
+function parseArgs(): { api: string; minBalance: bigint; height: string | null; outputPath: string } {
   let api = DEFAULT_API;
   let minBalance = DEFAULT_MIN_BALANCE;
   let height: string | null = null;
+  let outputPath = "snapshot-balances.json";
 
   for (let i = 2; i < process.argv.length; i++) {
     const arg = process.argv[i];
@@ -240,14 +241,16 @@ function parseArgs(): { api: string; minBalance: bigint; height: string | null }
       minBalance = BigInt(process.argv[++i]);
     } else if (arg === "--height" && process.argv[i + 1]) {
       height = process.argv[++i];
+    } else if (arg === "--output" && process.argv[i + 1]) {
+      outputPath = process.argv[++i];
     }
   }
 
-  return { api, minBalance, height };
+  return { api, minBalance, height, outputPath };
 }
 
 async function main() {
-  const { api, minBalance, height } = parseArgs();
+  const { api, minBalance, height, outputPath } = parseArgs();
   const headers: Record<string, string> | undefined = height
     ? { "x-cosmos-block-height": height }
     : undefined;
@@ -308,10 +311,9 @@ async function main() {
   console.log(`  skipped (below min balance): ${skippedDust}`);
   console.log(`  final eligible accounts: ${entries.length}`);
 
-  const outputPath = "snapshot-balances.json";
   writeFileSync(outputPath, JSON.stringify(entries, null, 2));
   console.log(`\nwritten ${entries.length} entries to ${outputPath}`);
-  console.log("next: npx ts-node scripts/generate-merkle-tree.ts snapshot-balances.json");
+  console.log(`next: npx ts-node scripts/generate-merkle-tree.ts ${outputPath}`);
 }
 
 main().catch((err) => {

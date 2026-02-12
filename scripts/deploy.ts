@@ -1,5 +1,5 @@
 import { ethers, network } from "hardhat";
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, copyFileSync, mkdirSync } from "fs";
 import { MerkleOutput } from "./types";
 import {
   BECH32_PREFIX,
@@ -69,7 +69,7 @@ async function setERC20Balance(
 }
 
 async function main() {
-  const isFork = network.name === "mainnet-fork";
+  const isFork = network.name === "dev";
   const dryRun = !!process.env.DRY_RUN;
   console.log(`=== Mainnet Deploy Pipeline${isFork ? " (fork)" : ""}${dryRun ? " [DRY RUN]" : ""} ===\n`);
   if (dryRun) {
@@ -251,10 +251,18 @@ async function main() {
   if (dryRun) {
     console.log("\n=== Dry Run Complete — no transactions were sent ===");
   } else {
+    // copy deployment data to frontend public/data/ for serving
+    const frontendDataDir = "frontend/public/data";
+    mkdirSync(frontendDataDir, { recursive: true });
+    copyFileSync(`${networkDir()}/deployment.json`, `${frontendDataDir}/deployment.json`);
+    copyFileSync(merkleOutputPath(), `${frontendDataDir}/merkle-output.json`);
+
     console.log("\n=== Mainnet Deploy Complete ===");
     console.log("\nOutput files:");
     console.log(`  ${merkleOutputPath()}`);
     console.log(`  ${networkDir()}/deployment.json`);
+    console.log(`  ${frontendDataDir}/deployment.json`);
+    console.log(`  ${frontendDataDir}/merkle-output.json`);
   }
 }
 

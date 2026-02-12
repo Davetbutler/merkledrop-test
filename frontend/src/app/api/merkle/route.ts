@@ -15,25 +15,14 @@ interface MerkleOutput {
   proofs: ClaimProof[];
 }
 
+const DATA_PATH = join(process.cwd(), "public", "data", "merkle-output.json");
+
 let cached: MerkleOutput | null = null;
 
 function loadMerkleData(): MerkleOutput | null {
   if (cached) return cached;
-
-  let path: string | undefined;
-
-  const network = process.env.NEXT_PUBLIC_NETWORK;
-  if (network) {
-    const candidate = join(process.cwd(), "..", "deployments", network, "merkle-output.json");
-    if (existsSync(candidate)) path = candidate;
-  } else {
-    // docker: shared volume mounted at public/data/
-    const dockerPath = join(process.cwd(), "public", "data", "merkle-output.json");
-    if (existsSync(dockerPath)) path = dockerPath;
-  }
-
-  if (!path) return null;
-  cached = JSON.parse(readFileSync(path, "utf-8"));
+  if (!existsSync(DATA_PATH)) return null;
+  cached = JSON.parse(readFileSync(DATA_PATH, "utf-8"));
   return cached;
 }
 
