@@ -21,7 +21,7 @@
     "deploy:mainnet:dry-run": "DRY_RUN=1 hardhat run scripts/deploy.ts --network mainnet",
     "deploy:mainnet-fork": "hardhat run scripts/deploy.ts --network mainnet-fork",
     "verify-claim:mainnet": "hardhat run scripts/verify-claim.ts --network mainnet",
-    "verify-claim:mainnet-fork": "hardhat run scripts/verify-claim.ts --network mainnet-fork"
+    "verify-claim:mainnet-fork": "ADDRESS=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 hardhat run scripts/verify-claim.ts --network mainnet-fork"
   },
   "repository": {
     "type": "git",

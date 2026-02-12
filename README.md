@@ -13,6 +13,7 @@ Token airdrop from Cosmos (Nillion) to EVM using merkle proofs with trustless on
 ## Setup
 
 ```bash
+cp .env.example .env  # edit as needed, see comments for defaults
 npm install
 cd frontend && npm install && cd ..
 ```
@@ -38,7 +39,11 @@ MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com docker compose up --build
 npm run anvil:fork
 
 # terminal 2: prepare + deploy
+
+# generate snapshot and merkle tree
 npm run prepare:mainnet-fork
+
+# deploy contract
 npm run deploy:mainnet-fork
 
 # terminal 3: start frontend
@@ -49,20 +54,20 @@ Open http://localhost:3000
 
 #### Wallet setup for fork testing
 
-**Keplr** — import this mnemonic:
+**Keplr** - import this mnemonic:
 ```
 test test test test test test test test test test test junk
 ```
-This derives to `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` which is included in the fork merkle tree. The Nillion chain is auto-suggested to Keplr by the frontend.
+This derives to `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` which is included in the test merkle tree. The Nillion chain is auto-suggested to Keplr by the frontend.
 
 **EVM wallet** — import the same mnemonic so the account has ETH for gas, and add a custom network with:
 - RPC URL: `http://127.0.0.1:8545`
 - Chain ID: `31337`
 - Currency: `ETH`
 
-After claiming, verify the token balance:
+After claiming, verify the token balance (uses the default anvil account):
 ```bash
-ADDRESS=0x... npm run verify-claim:mainnet-fork
+npm run verify-claim:mainnet-fork
 ```
 
 ### Mainnet (production)
@@ -70,6 +75,9 @@ ADDRESS=0x... npm run verify-claim:mainnet-fork
 The pipeline has two steps: **prepare** (snapshot + merkle tree) and **deploy** (contract + fund).
 
 Configure credentials in `.env` (see `.env.example`):
+
+> Note: the account associated with the PRIVATE_KEY must have enough NIL to fund the contract.
+
 ```bash
 MAINNET_RPC_URL=<url>
 PRIVATE_KEY=<key>
@@ -78,6 +86,7 @@ PRIVATE_KEY=<key>
 Then run:
 ```bash
 # step 1: prepare (no private key needed)
+# generate snapshot and merkle tree
 npm run prepare:mainnet
 
 # step 2: deploy (needs private key + ETH)
@@ -108,11 +117,6 @@ Each stage is resumable — delete the output file to re-run that stage:
 | Snapshot | `snapshot-balances.json` | re-fetch from Nillion chain |
 | Merkle | `deployments/mainnet/merkle-output.json` | regenerate tree |
 | Deploy | `deployments/mainnet/deployment.json` | redeploy contracts |
-
-After completion, verify:
-```bash
-ADDRESS=0x... npm run verify-claim:mainnet
-```
 
 Notes:
 - Units: snapshot and merkle amounts use `unil` (1 NIL = 1,000,000 unil). The NIL ERC20 on Ethereum is expected to have 6 decimals. The deploy script warns if token `decimals()` != 6 — ensure units align before funding.
