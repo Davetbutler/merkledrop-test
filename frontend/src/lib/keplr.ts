@@ -64,7 +64,7 @@ interface ChainInfo {
   };
 }
 
-const NILLION_CHAIN_ID = "nillion-chain-testnet-1";
+const NILLION_CHAIN_ID = process.env.NEXT_PUBLIC_CHAIN_ID || "nillion-chain-testnet-1";
 
 const NILLION_CHAIN_INFO: ChainInfo = {
   chainId: NILLION_CHAIN_ID,
