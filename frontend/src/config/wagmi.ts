@@ -10,25 +10,35 @@ const chainConfigs = {
   mainnet: { chains: [mainnet] as const, transports: { [mainnet.id]: http(process.env.NEXT_PUBLIC_MAINNET_RPC_URL || undefined) } },
 } as const;
 
-const selected = network && network in chainConfigs
-  ? chainConfigs[network as keyof typeof chainConfigs]
-  : chainConfigs["dev"];
+const selected =
+  network && network in chainConfigs
+    ? chainConfigs[network as keyof typeof chainConfigs]
+    : chainConfigs["dev"];
 
-export const config = createConfig(
-  getDefaultConfig({
-    appName: "Nilchain Drop",
-    projectId: process.env.NEXT_PUBLIC_WC_PROJECT_ID || "",
-    chains: selected.chains as any,
-    transports: selected.transports as any,
-  })
-);
+// Lazily create wagmi config on the client to avoid WalletConnect
+// touching localStorage during SSR in Next.js dev/standalone.
+let _wagmiConfig: ReturnType<typeof createConfig> | null = null;
+export function getWagmiConfig() {
+  if (!_wagmiConfig && typeof window !== "undefined") {
+    _wagmiConfig = createConfig(
+      getDefaultConfig({
+        appName: "Nilchain Drop",
+        projectId: process.env.NEXT_PUBLIC_WC_PROJECT_ID || "",
+        chains: selected.chains as any,
+        transports: selected.transports as any,
+      })
+    );
+  }
+  return _wagmiConfig!;
+}
 
 // lazy-init to avoid WalletConnect accessing localStorage during SSR
 let _rabbyKit: ReturnType<typeof createModal> | null = null;
 export function getRabbyKit() {
   if (!_rabbyKit && typeof window !== "undefined") {
     _rabbyKit = createModal({
-      wagmi: config,
+      // Ensure wagmi config is created on client before using the modal
+      wagmi: getWagmiConfig(),
       showWalletConnect: !!process.env.NEXT_PUBLIC_WC_PROJECT_ID,
     });
   }

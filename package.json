@@ -8,7 +8,6 @@
     "test": "hardhat test",
     "test:e2e": "npx tsx node_modules/.bin/_mocha --timeout 30000 e2e/claim.test.ts",
     "clean": "hardhat clean && npm run clean:generated",
-    "clean:hardhat": "hardhat clean",
     "clean:generated": "rm -rf deployments/*/deployment.json deployments/*/merkle-output.*.json snapshot-balances.*.json",
     "create-snapshot": "npx ts-node scripts/parse-snapshot.ts",
     "generate-merkle": "npx ts-node scripts/generate-merkle-tree.ts",
@@ -20,8 +19,12 @@
     "deploy:mainnet": "hardhat run scripts/deploy.ts --network mainnet",
     "deploy:mainnet:dry-run": "DRY_RUN=1 hardhat run scripts/deploy.ts --network mainnet",
     "deploy:dev": "hardhat run scripts/deploy.ts --network dev",
+    "fund:dev": "hardhat run scripts/fund-dev.ts --network dev",
     "verify-claim:mainnet": "hardhat run scripts/verify-claim.ts --network mainnet",
-    "verify-claim:dev": "ADDRESS=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 hardhat run scripts/verify-claim.ts --network dev"
+    "verify-claim:dev": "ADDRESS=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 hardhat run scripts/verify-claim.ts --network dev",
+    "bundle:frontend": "ts-node scripts/build-frontend-bundle.ts",
+    "bundle:frontend:mainnet": "NETWORK=mainnet ts-node scripts/build-frontend-bundle.ts",
+    "bundle:frontend:dev": "NETWORK=dev ts-node scripts/build-frontend-bundle.ts"
   },
   "repository": {
     "type": "git",
