@@ -218,6 +218,7 @@ contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
     /// @notice Recover ERC20 tokens mistakenly sent to this contract (admin only)
     /// @dev For recovering non-airdrop tokens. To recover the airdrop token, use recoverAirdropTokens.
     function recoverERC20(address erc20, address to, uint256 amount) external onlyOwner {
+        require(erc20 != address(token), "use recoverAirdropTokens");
         require(to != address(0), "to=0");
         IERC20(erc20).safeTransfer(to, amount);
     }

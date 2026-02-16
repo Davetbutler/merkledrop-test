@@ -120,6 +120,12 @@ describe("TrustlessMerkleDrop – admin & recovery", function () {
     expect(afterRecipient).to.equal(beforeRecipient + 200n);
   });
 
+  it("recoverERC20 rejects the airdrop token", async function () {
+    await expect(
+      merkleDrop.recoverERC20(await token.getAddress(), owner.address, 100n)
+    ).to.be.revertedWith("use recoverAirdropTokens");
+  });
+
   it("supports ownership transfer via Ownable", async function () {
     const [, newOwner] = await ethers.getSigners();
     await merkleDrop.transferOwnership(newOwner.address);
