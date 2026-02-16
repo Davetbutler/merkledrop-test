@@ -6,7 +6,6 @@ export const BECH32_PREFIX = "nillion";
 export interface Deployment {
   token: string;
   merkleDrop: string;
-  merkleRoot: string;
   bech32Prefix: string;
   chainId: string;
   deployer: string;

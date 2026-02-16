@@ -64,13 +64,25 @@ interface ChainInfo {
   };
 }
 
-const NILLION_CHAIN_ID = process.env.NEXT_PUBLIC_CHAIN_ID || "nillion-chain-testnet-1";
+// Always use mainnet defaults for Keplr-related configuration, even in dev.
+// These mirror the prepare pipeline defaults (Polkachu).
+const MAINNET_DEFAULTS = {
+  CHAIN_NAME: "Nillion",
+  RPC: "https://nillion-rpc.polkachu.com",
+  REST: "https://nillion-api.polkachu.com",
+};
+
+// Default to mainnet chain id; can be overridden via env.
+const NILLION_CHAIN_ID = process.env.NEXT_PUBLIC_CHAIN_ID || "nillion-1";
+const NILLION_CHAIN_NAME = process.env.NEXT_PUBLIC_CHAIN_NAME || MAINNET_DEFAULTS.CHAIN_NAME;
+const NILLION_RPC = process.env.NEXT_PUBLIC_COSMOS_RPC || MAINNET_DEFAULTS.RPC;
+const NILLION_REST = process.env.NEXT_PUBLIC_COSMOS_REST || MAINNET_DEFAULTS.REST;
 
 const NILLION_CHAIN_INFO: ChainInfo = {
   chainId: NILLION_CHAIN_ID,
-  chainName: "Nillion Testnet",
-  rpc: "https://testnet-nillion-rpc.lavenderfive.com",
-  rest: "https://testnet-nillion-api.lavenderfive.com",
+  chainName: NILLION_CHAIN_NAME,
+  rpc: NILLION_RPC,
+  rest: NILLION_REST,
   bip44: { coinType: 118 },
   bech32Config: {
     bech32PrefixAccAddr: "nillion",
@@ -97,6 +109,12 @@ export interface KeplrConnection {
 export async function connectKeplr(): Promise<KeplrConnection> {
   if (!window.keplr) {
     throw new Error("Keplr wallet not found. Please install Keplr extension.");
+  }
+
+  if (!NILLION_CHAIN_ID || !NILLION_RPC || !NILLION_REST) {
+    throw new Error(
+      "Missing Cosmos chain configuration. Set NEXT_PUBLIC_CHAIN_ID, NEXT_PUBLIC_COSMOS_RPC, and NEXT_PUBLIC_COSMOS_REST.",
+    );
   }
 
   try {

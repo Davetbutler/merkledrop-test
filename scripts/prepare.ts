@@ -5,58 +5,60 @@ import { merkleOutputPath } from "./lib/deployment";
 
 const SNAPSHOT_PATH = `snapshot-balances.${network.name}.json`;
 
+function npxCmd(): string {
+  return process.platform === "win32" ? "npx.cmd" : "npx";
+}
+
+function runTsNode(script: string, args: string[]): void {
+  execFileSync(npxCmd(), ["ts-node", script, ...args], { stdio: "inherit" });
+}
+
+function ensureFileExists(path: string, message: string): void {
+  if (!existsSync(path)) throw new Error(message);
+}
+
+function stageSnapshot(snapshotPath: string): void {
+  console.log("--- Stage 1: Snapshot ---");
+  if (existsSync(snapshotPath)) {
+    console.log(`${snapshotPath} exists, skipping snapshot`);
+    return;
+  }
+
+  console.log("fetching snapshot from Nillion chain...");
+  const envArgs: string[] = [];
+  if (process.env.NILLION_API_URL) envArgs.push("--api", process.env.NILLION_API_URL);
+  if (process.env.SNAPSHOT_HEIGHT) envArgs.push("--height", process.env.SNAPSHOT_HEIGHT);
+  envArgs.push("--output", snapshotPath);
+
+  runTsNode("scripts/parse-snapshot.ts", envArgs);
+  ensureFileExists(snapshotPath, `expected ${snapshotPath} after snapshot, but file not found`);
+}
+
+function stageMerkle(snapshotPath: string, merklePath: string, includeTestAddress: boolean): void {
+  console.log("\n--- Stage 2: Merkle Tree ---");
+  if (existsSync(merklePath)) {
+    console.log(`${merklePath} exists, skipping merkle generation`);
+    return;
+  }
+
+  console.log("generating merkle tree...");
+  const genArgs = [
+    snapshotPath,
+    ...(includeTestAddress ? ["--include-test-address"] : []),
+    "--output",
+    merklePath,
+  ];
+  runTsNode("scripts/generate-merkle-tree.ts", genArgs);
+  ensureFileExists(merklePath, `expected ${merklePath} after generation, but file not found`);
+}
+
 async function main() {
   const isFork = network.name === "dev";
   console.log(`=== Prepare Pipeline${isFork ? " (fork)" : ""} ===\n`);
 
-  // --- stage 1: snapshot (resumable) ---
-  console.log("--- Stage 1: Snapshot ---");
-
-  if (existsSync(SNAPSHOT_PATH)) {
-    console.log(`${SNAPSHOT_PATH} exists, skipping snapshot`);
-  } else {
-    console.log("fetching snapshot from Nillion chain...");
-    const envArgs: string[] = [];
-    if (process.env.NILLION_API_URL) {
-      envArgs.push("--api", process.env.NILLION_API_URL);
-    }
-    if (process.env.SNAPSHOT_HEIGHT) {
-      envArgs.push("--height", process.env.SNAPSHOT_HEIGHT);
-    }
-    envArgs.push("--output", SNAPSHOT_PATH);
-    execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", [
-      "ts-node",
-      "scripts/parse-snapshot.ts",
-      ...envArgs,
-    ], {
-      stdio: "inherit",
-    });
-    if (!existsSync(SNAPSHOT_PATH)) {
-      throw new Error(`expected ${SNAPSHOT_PATH} after snapshot, but file not found`);
-    }
-  }
-
-  // --- stage 2: merkle tree (resumable) ---
-  console.log("\n--- Stage 2: Merkle Tree ---");
-
+  stageSnapshot(SNAPSHOT_PATH);
   const merklePath = merkleOutputPath();
-  if (existsSync(merklePath)) {
-    console.log(`${merklePath} exists, skipping merkle generation`);
-  } else {
-    console.log("generating merkle tree...");
-    const genArgs = [
-      "ts-node",
-      "scripts/generate-merkle-tree.ts",
-      SNAPSHOT_PATH,
-      ...(isFork ? ["--include-test-address"] : []),
-      "--output",
-      merklePath,
-    ];
-    execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", genArgs, { stdio: "inherit" });
-    if (!existsSync(merklePath)) {
-      throw new Error(`expected ${merklePath} after generation, but file not found`);
-    }
-  }
+  stageMerkle(SNAPSHOT_PATH, merklePath, isFork);
 
   console.log("\n=== Prepare Complete ===");
   console.log(`Output: ${merklePath}`);
