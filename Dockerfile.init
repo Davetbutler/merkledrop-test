@@ -20,4 +20,5 @@ RUN npx hardhat compile
 # make entrypoint executable
 RUN chmod +x scripts/docker-init.sh
 
+
 CMD ["scripts/docker-init.sh"]

@@ -1,5 +1,5 @@
 import { network } from "hardhat";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { existsSync } from "fs";
 import { merkleOutputPath } from "./lib/deployment";
 
@@ -18,13 +18,17 @@ async function main() {
     console.log("fetching snapshot from Nillion chain...");
     const envArgs: string[] = [];
     if (process.env.NILLION_API_URL) {
-      envArgs.push(`--api ${process.env.NILLION_API_URL}`);
+      envArgs.push("--api", process.env.NILLION_API_URL);
     }
     if (process.env.SNAPSHOT_HEIGHT) {
-      envArgs.push(`--height ${process.env.SNAPSHOT_HEIGHT}`);
+      envArgs.push("--height", process.env.SNAPSHOT_HEIGHT);
     }
-    envArgs.push(`--output ${SNAPSHOT_PATH}`);
-    execSync(`npx ts-node scripts/parse-snapshot.ts ${envArgs.join(" ")}`, {
+    envArgs.push("--output", SNAPSHOT_PATH);
+    execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", [
+      "ts-node",
+      "scripts/parse-snapshot.ts",
+      ...envArgs,
+    ], {
       stdio: "inherit",
     });
     if (!existsSync(SNAPSHOT_PATH)) {
@@ -40,10 +44,15 @@ async function main() {
     console.log(`${merklePath} exists, skipping merkle generation`);
   } else {
     console.log("generating merkle tree...");
-    execSync(
-      `npx ts-node scripts/generate-merkle-tree.ts ${SNAPSHOT_PATH}${isFork ? " --include-test-address" : ""} --output ${merklePath}`,
-      { stdio: "inherit" }
-    );
+    const genArgs = [
+      "ts-node",
+      "scripts/generate-merkle-tree.ts",
+      SNAPSHOT_PATH,
+      ...(isFork ? ["--include-test-address"] : []),
+      "--output",
+      merklePath,
+    ];
+    execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", genArgs, { stdio: "inherit" });
     if (!existsSync(merklePath)) {
       throw new Error(`expected ${merklePath} after generation, but file not found`);
     }

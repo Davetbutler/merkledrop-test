@@ -67,6 +67,8 @@ contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
         string calldata cosmosAddress
     ) external whenNotPaused nonReentrant {
         if (destination == address(0)) revert ZeroAddress();
+        // Enforce reasonable bech32 address length (BIP-173 max is 90)
+        if (bytes(cosmosAddress).length == 0 || bytes(cosmosAddress).length > 90) revert InvalidProof();
         if (claimed[index]) revert AlreadyClaimed(index);
         if (compressedPubkey.length != 33) revert InvalidPubkeyLength();
         if (signature.length != 64) revert InvalidSignatureLength();
@@ -211,5 +213,19 @@ contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
     /// @notice Resumes claims after pause (admin only)
     function unpause() external onlyOwner {
         _unpause();
+    }
+
+    /// @notice Recover ERC20 tokens mistakenly sent to this contract (admin only)
+    /// @dev For recovering non-airdrop tokens. To recover the airdrop token, use recoverAirdropTokens.
+    function recoverERC20(address erc20, address to, uint256 amount) external onlyOwner {
+        require(to != address(0), "to=0");
+        IERC20(erc20).safeTransfer(to, amount);
+    }
+
+    /// @notice Recover remaining airdrop tokens when distribution is paused (admin only)
+    /// @dev Requires the contract to be paused to avoid interfering with an active claim period.
+    function recoverAirdropTokens(address to, uint256 amount) external onlyOwner whenPaused {
+        require(to != address(0), "to=0");
+        token.safeTransfer(to, amount);
     }
 }

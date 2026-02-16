@@ -168,6 +168,12 @@ library CosmosVerifier {
             s := mload(add(signature, 64))
         }
 
+        // Enforce low-s canonical signatures per EIP-2 to prevent malleability
+        // secp256k1n/2 value: 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0
+        if (uint256(s) > 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0) {
+            return false;
+        }
+
         // derive the expected ethereum address from the public key
         bytes32 pubkeyHash = keccak256(abi.encodePacked(pubkeyX, pubkeyY));
         address expectedAddress = address(uint160(uint256(pubkeyHash)));
