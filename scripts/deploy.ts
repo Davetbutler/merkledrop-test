@@ -242,7 +242,6 @@ async function main() {
     saveDeployment({
       token: tokenAddress,
       merkleDrop: merkleDropAddress,
-      merkleRoot: merkleOutput.root,
       bech32Prefix: BECH32_PREFIX,
       chainId: chainId.toString(),
       deployer: deployerAddress,

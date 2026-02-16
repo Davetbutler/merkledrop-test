@@ -9,7 +9,6 @@ import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "
 interface Deployment {
   token: string;
   merkleDrop: string;
-  merkleRoot: string;
   chainId: string;
 }
 
