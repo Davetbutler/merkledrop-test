@@ -84,6 +84,19 @@ interface ValidatorsResponse extends PaginatedResponse<Validator> {
   validators: Validator[];
 }
 
+interface RewardEntry {
+  denom: string;
+  amount: string; // decimal string, e.g. "123456.789000000000000000"
+}
+
+interface DelegatorRewardsResponse {
+  rewards: Array<{
+    validator_address: string;
+    reward: RewardEntry[];
+  }>;
+  total: RewardEntry[];
+}
+
 async function fetchPaginated<T>(
   baseUrl: string,
   extractItems: (json: any) => T[],
@@ -227,6 +240,59 @@ async function fetchUnbonding(api: string, validators: string[], headers?: Recor
   return unbonding;
 }
 
+async function fetchStakingRewards(
+  api: string,
+  delegators: string[],
+  headers?: Record<string, string>,
+): Promise<Map<string, bigint>> {
+  console.log(`fetching pending staking rewards for ${delegators.length} delegators...`);
+  const rewards = new Map<string, bigint>();
+  let skippedErrors = 0;
+
+  for (let i = 0; i < delegators.length; i++) {
+    const addr = delegators[i];
+    const url = `${api}/cosmos/distribution/v1beta1/delegators/${addr}/rewards`;
+
+    try {
+      const resp = await fetchWithRetry(url, headers);
+      if (!resp.ok) {
+        // some delegators may have been slashed/removed; skip gracefully
+        skippedErrors++;
+        continue;
+      }
+      const json: DelegatorRewardsResponse = await resp.json();
+
+      // total contains the sum across all validators for each denom
+      for (const entry of json.total) {
+        if (entry.denom !== DENOM) continue;
+        // rewards are decimal strings (e.g. "123456.789..."); truncate to integer
+        const truncated = entry.amount.split(".")[0];
+        const amount = BigInt(truncated);
+        if (amount > 0n) {
+          rewards.set(addr, (rewards.get(addr) || 0n) + amount);
+        }
+      }
+    } catch {
+      skippedErrors++;
+    }
+
+    if ((i + 1) % 100 === 0 || i === delegators.length - 1) {
+      console.log(`  processed ${i + 1}/${delegators.length} delegators...`);
+    }
+
+    // throttle to avoid rate limits — one request per delegator
+    if ((i + 1) % 50 === 0) {
+      await sleep(BASE_DELAY_MS);
+    }
+  }
+
+  if (skippedErrors > 0) {
+    console.log(`  skipped ${skippedErrors} delegators due to errors`);
+  }
+  console.log(`  ${rewards.size} accounts with pending rewards\n`);
+  return rewards;
+}
+
 function parseArgs(): { api: string; minBalance: bigint; height: string | null; outputPath: string } {
   let api = DEFAULT_API;
   let minBalance = DEFAULT_MIN_BALANCE;
@@ -269,6 +335,13 @@ async function main() {
     fetchUnbonding(api, validators, headers),
   ]);
 
+  // collect unique delegator addresses for rewards query
+  const delegatorAddrs = Array.from(new Set([
+    ...delegations.keys(),
+    ...unbonding.keys(),
+  ]));
+  const stakingRewards = await fetchStakingRewards(api, delegatorAddrs, headers);
+
   // merge all sources into a single map
   const totals = new Map<string, bigint>();
   for (const [addr, amount] of bankBalances) {
@@ -278,6 +351,9 @@ async function main() {
     totals.set(addr, (totals.get(addr) || 0n) + amount);
   }
   for (const [addr, amount] of unbonding) {
+    totals.set(addr, (totals.get(addr) || 0n) + amount);
+  }
+  for (const [addr, amount] of stakingRewards) {
     totals.set(addr, (totals.get(addr) || 0n) + amount);
   }
 
@@ -306,6 +382,7 @@ async function main() {
   console.log(`  bank accounts: ${bankBalances.size}`);
   console.log(`  delegators: ${delegations.size}`);
   console.log(`  unbonding: ${unbonding.size}`);
+  console.log(`  pending rewards: ${stakingRewards.size}`);
   console.log(`  merged unique accounts: ${totals.size}`);
   console.log(`  skipped (module accounts): ${skippedModule}`);
   console.log(`  skipped (below min balance): ${skippedDust}`);
