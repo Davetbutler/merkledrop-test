@@ -26,7 +26,4 @@ COPY --from=builder /app/public ./public
 
 EXPOSE 3000
 
-# Drop root privileges
-USER node
-
 CMD ["node", "server.js"]

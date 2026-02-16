@@ -68,8 +68,7 @@ contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
     ) external whenNotPaused nonReentrant {
         if (destination == address(0)) revert ZeroAddress();
         // Enforce reasonable bech32 address length (BIP-173 max is 90)
-        uint256 addrLen = bytes(cosmosAddress).length;
-        if (addrLen == 0 || addrLen > 90) revert InvalidProof();
+        if (bytes(cosmosAddress).length == 0 || bytes(cosmosAddress).length > 90) revert InvalidProof();
         if (claimed[index]) revert AlreadyClaimed(index);
         if (compressedPubkey.length != 33) revert InvalidPubkeyLength();
         if (signature.length != 64) revert InvalidSignatureLength();
