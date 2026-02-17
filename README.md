@@ -17,10 +17,35 @@ npm install
 cd frontend && npm install && cd ..
 ```
 
-## Mainnet Flow
-After the bridge is taken down:
+## Dev Flow (local fork)
 
-1) Prepare once (snapshot + merkle)
+```bash
+# terminal 1: start anvil fork of mainnet
+npm run anvil:fork
+
+# terminal 2: prepare + deploy to fork
+npm run prepare:dev
+npm run deploy:dev
+
+# start frontend
+npm run frontend:dev
+```
+Open http://localhost:3000
+
+Wallets for dev:
+- Import mnemonic: "test test test test test test test test test test test junk"
+- Cosmos: includes `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` in the test Merkle tree
+- EVM: add RPC `http://127.0.0.1:8545`, Chain ID `31337`
+
+Verify a test claim on dev:
+```bash
+npm run verify-claim:dev
+```
+
+## Mainnet Flow
+Snapshot to be taken after the bridge is taken down:
+
+1) Prepare once (creates snapshot + merkle proofs)
 ```bash
 npm run prepare:mainnet
 ```
@@ -42,40 +67,9 @@ npm run bundle:frontend:mainnet
 # Output: dist-frontend/ (contains server.js, .next/static, public/data/*.json)
 ```
 
-## Dev Flow (local fork)
-Option A — Docker (one command):
-```bash
-docker compose up --build
-```
-
-Option B — Manual:
-```bash
-# terminal 1: start anvil fork of mainnet
-npm run anvil:fork
-
-# terminal 2: prepare + deploy to fork
-npm run prepare:dev
-npm run deploy:dev
-
-# terminal 3: start frontend against fork
-npm run frontend:dev
-```
-Open http://localhost:3000
-
-Wallets for dev:
-- Import mnemonic: "test test test test test test test test test test test junk"
-- Cosmos: includes `nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja` in the test Merkle tree
-- EVM: add RPC `http://127.0.0.1:8545`, Chain ID `31337`
-
-Verify a test claim on dev:
-```bash
-npm run verify-claim:dev
-```
-
 ## Operations
 - Pause claims: `npm run pause:mainnet`
 - Withdraw remainder: `npm run withdraw:mainnet`
-- Verify a specific claim: `npm run verify-claim:mainnet`
 
 ## Environment
 - Required (mainnet deploy):
