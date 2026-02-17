@@ -17,6 +17,10 @@ const ANVIL_RPC = "http://127.0.0.1:8545";
 const MERKLE_DROP_ABI = [
   "function claim(uint256 index, uint256 amount, bytes32[] calldata proof, address destination, bytes calldata compressedPubkey, bytes calldata signature, string calldata cosmosAddress) external",
   "function claimed(uint256 index) external view returns (bool)",
+  "function paused() external view returns (bool)",
+  "function pause() external",
+  "function recoverAirdropTokens(address to, uint256 amount) external",
+  "function recoverERC20(address erc20, address to, uint256 amount) external",
 ];
 
 const ERC20_ABI = [
@@ -42,6 +46,7 @@ describe("E2E Claim Flow", function () {
   let signer: ethers.Signer;
   let deployment: DeploymentResponse;
   let merkleData: MerkleResponse;
+  let deployerAddress: string;
 
   // shared across tests so the double-claim test can reuse the same args
   let claimArgs: {
@@ -71,6 +76,7 @@ describe("E2E Claim Flow", function () {
     // connect to anvil
     provider = new ethers.JsonRpcProvider(ANVIL_RPC);
     signer = await provider.getSigner(FIRST_ANVIL_ADDRESS);
+    deployerAddress = FIRST_ANVIL_ADDRESS;
 
     // derive cosmos keypair from anvil mnemonic using cosmos HD path
     const hdNode = ethers.HDNodeWallet.fromPhrase(ANVIL_MNEMONIC, undefined, COSMOS_PATH);
@@ -136,5 +142,42 @@ describe("E2E Claim Flow", function () {
       reverted = true;
     }
     expect(reverted, "duplicate claim should have reverted").to.be.true;
+  });
+
+  it("should pause, forbid ERC20 recovery for NIL, and withdraw remainder to deployer", async function () {
+    const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
+    const token = new ethers.Contract(deployment.token, ERC20_ABI, provider);
+
+    // Pause contract
+    const alreadyPaused: boolean = await merkleDrop.paused();
+    if (!alreadyPaused) {
+      const tx = await merkleDrop.pause();
+      await tx.wait();
+    }
+
+    // Ensure recoverERC20 cannot be used for the airdrop token
+    let reverted = false;
+    try {
+      const tx = await merkleDrop.recoverERC20(deployment.token, deployerAddress, 1n);
+      await tx.wait();
+    } catch {
+      reverted = true;
+    }
+    expect(reverted, "recoverERC20 should revert for NIL token").to.be.true;
+
+    // Withdraw remainder via recoverAirdropTokens
+    const beforeDeployer: bigint = await token.balanceOf(deployerAddress);
+    const beforeContract: bigint = await token.balanceOf(deployment.merkleDrop);
+
+    if (beforeContract > 0n) {
+      const tx = await merkleDrop.recoverAirdropTokens(deployerAddress, beforeContract);
+      await tx.wait();
+    }
+
+    const afterDeployer: bigint = await token.balanceOf(deployerAddress);
+    const afterContract: bigint = await token.balanceOf(deployment.merkleDrop);
+
+    expect(afterContract, "contract should be emptied").to.equal(0n);
+    expect(afterDeployer - beforeDeployer, "deployer balance should increase by remainder").to.equal(beforeContract);
   });
 });
