@@ -8,7 +8,9 @@ What this does:
 
 ## Prerequisites
 - Node.js v20+
-- Foundry (optional, for local fork dev: `anvil`)
+- Foundry (for local fork dev: `anvil`)
+  - Install: `curl -L https://foundry.paradigm.xyz | bash` then `foundryup`
+  - Verify: `anvil --version`
 
 ## Setup
 ```bash
