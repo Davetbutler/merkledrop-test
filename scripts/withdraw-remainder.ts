@@ -17,7 +17,7 @@ async function main() {
   const signerAddress = await signer.getAddress();
 
   const token = new ethers.Contract(deployment.token, ERC20_ABI, signer);
-  const merkleDrop = await ethers.getContractAt("TrustlessMerkleDrop", deployment.merkleDrop, signer);
+  const merkleDrop = await ethers.getContractAt("TrustlessMerkleClaim", deployment.merkleDrop, signer);
 
   // Ensure paused before recovering
   const isPaused: boolean = await merkleDrop.paused();
@@ -34,7 +34,7 @@ async function main() {
 
   const before = await token.balanceOf(signerAddress);
   console.log(`Withdrawing ${contractBalance.toString()} to ${signerAddress}...`);
-  const tx = await merkleDrop.recoverAirdropTokens(signerAddress, contractBalance);
+  const tx = await merkleDrop.recoverUnclaimedTokens(signerAddress, contractBalance);
   const receipt = await tx.wait();
   console.log(`Withdrawn in tx: ${receipt?.hash}`);
 

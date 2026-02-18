@@ -4,7 +4,7 @@ set -e
 NETWORK="${NETWORK:-dev}"
 DEPLOY_DIR="deployments/${NETWORK}"
 
-echo "=== Nilchain Drop Init Container (network: $NETWORK) ==="
+echo "=== Claim NIL Init Container (network: $NETWORK) ==="
 
 echo "Waiting for RPC at http://anvil:8545..."
 for i in $(seq 1 30); do

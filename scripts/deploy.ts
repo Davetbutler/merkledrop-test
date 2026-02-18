@@ -131,34 +131,34 @@ async function reuseOrDeployMerkleDrop(
   dryRun: boolean,
 ) {
   if (existingAddress && (await isDeployed(existingAddress))) {
-    const existingDrop = await ethers.getContractAt("TrustlessMerkleDrop", existingAddress);
+    const existingDrop = await ethers.getContractAt("TrustlessMerkleClaim", existingAddress);
     const onChainRoot = await existingDrop.merkleRoot();
     if (onChainRoot !== merkleRoot) {
       throw new Error(
         `on-chain merkle root ${onChainRoot} doesn't match generated root ${merkleRoot}. delete ${networkDir()}/deployment.json to redeploy`,
       );
     }
-    console.log(`TrustlessMerkleDrop (existing): ${existingAddress}`);
+    console.log(`TrustlessMerkleClaim (existing): ${existingAddress}`);
     return existingAddress;
   }
 
   if (dryRun) {
-    console.log("[DRY RUN] Would deploy TrustlessMerkleDrop with:");
+    console.log("[DRY RUN] Would deploy TrustlessMerkleClaim with:");
     console.log(`  token:        ${DEFAULT_NIL_TOKEN}`);
     console.log(`  merkleRoot:   ${merkleRoot}`);
     console.log(`  bech32Prefix: ${bech32Prefix}`);
-    const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+    const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
     const deployTx = await merkleDropFactory.getDeployTransaction(DEFAULT_NIL_TOKEN, merkleRoot, bech32Prefix);
     const estimatedGas = await ethers.provider.estimateGas({ ...deployTx, from: await deployer.getAddress() });
     console.log(`  estimated gas: ${estimatedGas}`);
     return "0x" + "0".repeat(40);
   }
 
-  const merkleDropFactory = (await ethers.getContractFactory("TrustlessMerkleDrop")).connect(deployer);
+  const merkleDropFactory = (await ethers.getContractFactory("TrustlessMerkleClaim")).connect(deployer);
   const merkleDrop = await merkleDropFactory.deploy(DEFAULT_NIL_TOKEN, merkleRoot, bech32Prefix);
   await merkleDrop.waitForDeployment();
   const address = await merkleDrop.getAddress();
-  console.log(`TrustlessMerkleDrop (deployed): ${address}`);
+  console.log(`TrustlessMerkleClaim (deployed): ${address}`);
   return address;
 }
 
@@ -233,7 +233,7 @@ async function main() {
 
   console.log("\n--- Stage 3: Contract Deployment ---");
   console.log(`\nToken: ${tokenAddress} (existing mainnet token)`);
-  console.log("\n--- Stage 3b: MerkleDrop ---");
+  console.log("\n--- Stage 3b: Merkle Claim ---");
 
   const existing = loadDeployment();
   const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, deployer, dryRun);
@@ -252,7 +252,7 @@ async function main() {
   const totalClaimable = totalClaimableAmount(merkleOutput);
 
   if (dryRun) {
-    console.log("[DRY RUN] Would transfer NIL to MerkleDrop contract:");
+  console.log("[DRY RUN] Would transfer NIL to claim contract:");
     console.log(`  total claimable: ${totalClaimable}`);
     console.log(`  deployer NIL balance: ${nilBalance}`);
     if (nilBalance >= totalClaimable) console.log("  deployer has sufficient balance");

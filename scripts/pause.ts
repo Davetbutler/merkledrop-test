@@ -9,7 +9,7 @@ async function main() {
   console.log(`MerkleDrop: ${deployment.merkleDrop}`);
 
   const [signer] = await ethers.getSigners();
-  const merkleDrop = await ethers.getContractAt("TrustlessMerkleDrop", deployment.merkleDrop, signer);
+  const merkleDrop = await ethers.getContractAt("TrustlessMerkleClaim", deployment.merkleDrop, signer);
 
   const isPaused: boolean = await merkleDrop.paused();
   if (isPaused) {
@@ -26,4 +26,3 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
-

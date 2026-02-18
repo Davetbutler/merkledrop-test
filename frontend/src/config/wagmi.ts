@@ -22,7 +22,7 @@ export function getWagmiConfig() {
   if (!_wagmiConfig && typeof window !== "undefined") {
     _wagmiConfig = createConfig(
       getDefaultConfig({
-        appName: "Nilchain Drop",
+        appName: "Claim NIL",
         projectId: process.env.NEXT_PUBLIC_WC_PROJECT_ID || "",
         chains: selected.chains as any,
         transports: selected.transports as any,

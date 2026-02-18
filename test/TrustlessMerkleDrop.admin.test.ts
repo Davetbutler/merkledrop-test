@@ -1,12 +1,12 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { TrustlessMerkleDrop, MockERC20 } from "../typechain-types";
+import { TrustlessMerkleClaim, MockERC20 } from "../typechain-types";
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 
-describe("TrustlessMerkleDrop – admin & recovery", function () {
+describe("TrustlessMerkleClaim – admin & recovery", function () {
   let token: MockERC20;
   let otherToken: MockERC20;
-  let merkleDrop: TrustlessMerkleDrop;
+  let merkleDrop: TrustlessMerkleClaim;
   let owner: any;
   let nonOwner: any;
   let merkleRoot: string;
@@ -35,15 +35,15 @@ describe("TrustlessMerkleDrop – admin & recovery", function () {
     otherToken = (await tokenFactory.deploy()) as unknown as MockERC20;
     await otherToken.waitForDeployment();
 
-    const dropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+    const dropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
     merkleDrop = (await dropFactory.deploy(
       await token.getAddress(),
       merkleRoot,
       bech32Prefix
-    )) as unknown as TrustlessMerkleDrop;
+    )) as unknown as TrustlessMerkleClaim;
     await merkleDrop.waitForDeployment();
 
-    // Pre-fund the airdrop contract with some token
+    // Pre-fund the claim contract with some token
     await token.mint(await merkleDrop.getAddress(), 10_000n);
   });
 
@@ -69,13 +69,13 @@ describe("TrustlessMerkleDrop – admin & recovery", function () {
     await expect(merkleDrop.unpause()).to.emit(merkleDrop, "Unpaused");
   });
 
-  it("recoverAirdropTokens transfers tokens only when paused and onlyOwner", async function () {
+  it("recoverUnclaimedTokens transfers tokens only when paused and onlyOwner", async function () {
     const recipient = nonOwner.address;
     const amount = 1234n;
 
     // Not paused: should revert with ExpectedPause
     await expect(
-      merkleDrop.recoverAirdropTokens(recipient, amount)
+      merkleDrop.recoverUnclaimedTokens(recipient, amount)
     ).to.be.revertedWithCustomError(merkleDrop, "ExpectedPause");
 
     // Pause as owner
@@ -86,11 +86,11 @@ describe("TrustlessMerkleDrop – admin & recovery", function () {
 
     // non-owner cannot recover
     await expect(
-      merkleDrop.connect(nonOwner).recoverAirdropTokens(recipient, amount)
+      merkleDrop.connect(nonOwner).recoverUnclaimedTokens(recipient, amount)
     ).to.be.revertedWithCustomError(merkleDrop, "OwnableUnauthorizedAccount");
 
     // owner recovers
-    await merkleDrop.recoverAirdropTokens(recipient, amount);
+    await merkleDrop.recoverUnclaimedTokens(recipient, amount);
 
     const afterContract = await token.balanceOf(await merkleDrop.getAddress());
     const afterRecipient = await token.balanceOf(recipient);
@@ -99,7 +99,7 @@ describe("TrustlessMerkleDrop – admin & recovery", function () {
     expect(afterRecipient).to.equal(beforeRecipient + amount);
   });
 
-  it("recoverERC20 moves non-airdrop tokens and is onlyOwner", async function () {
+  it("recoverERC20 moves non-NIL tokens and is onlyOwner", async function () {
     // Send otherToken to the drop contract
     await otherToken.mint(await merkleDrop.getAddress(), 777n);
 
@@ -120,10 +120,10 @@ describe("TrustlessMerkleDrop – admin & recovery", function () {
     expect(afterRecipient).to.equal(beforeRecipient + 200n);
   });
 
-  it("recoverERC20 rejects the airdrop token", async function () {
+  it("recoverERC20 rejects the NIL token", async function () {
     await expect(
       merkleDrop.recoverERC20(await token.getAddress(), owner.address, 100n)
-    ).to.be.revertedWith("use recoverAirdropTokens");
+    ).to.be.revertedWith("use recoverUnclaimedTokens");
   });
 
   it("supports ownership transfer via Ownable", async function () {
@@ -138,4 +138,3 @@ describe("TrustlessMerkleDrop – admin & recovery", function () {
     );
   });
 });
-

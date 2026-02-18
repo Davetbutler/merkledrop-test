@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { TrustlessMerkleDrop, MockERC20 } from "../typechain-types";
+import { TrustlessMerkleClaim, MockERC20 } from "../typechain-types";
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { SignerWithAddress } from "@nomicfoundation/hardhat-ethers/signers";
 import {
@@ -11,9 +11,9 @@ import {
   CosmosKeyPair,
 } from "./helpers/cosmos-signer";
 
-describe("TrustlessMerkleDrop", function () {
+describe("TrustlessMerkleClaim", function () {
   let token: MockERC20;
-  let merkleDrop: TrustlessMerkleDrop;
+  let merkleDrop: TrustlessMerkleClaim;
   let owner: SignerWithAddress;
   let claimer: SignerWithAddress;
   let merkleRoot: string;
@@ -50,12 +50,12 @@ describe("TrustlessMerkleDrop", function () {
     token = (await tokenFactory.deploy()) as unknown as MockERC20;
     await token.waitForDeployment();
 
-    const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+    const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
     merkleDrop = (await merkleDropFactory.deploy(
       await token.getAddress(),
       merkleRoot,
       bech32Prefix
-    )) as unknown as TrustlessMerkleDrop;
+    )) as unknown as TrustlessMerkleClaim;
     await merkleDrop.waitForDeployment();
     merkleDropAddress = await merkleDrop.getAddress();
     networkChainId = (await ethers.provider.getNetwork()).chainId;
@@ -324,21 +324,21 @@ describe("TrustlessMerkleDrop", function () {
 
   describe("constructor validation", function () {
     it("should reject zero token address", async function () {
-      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       await expect(
         merkleDropFactory.deploy(ethers.ZeroAddress, merkleRoot, bech32Prefix)
       ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
     });
 
     it("should reject zero merkle root", async function () {
-      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       await expect(
         merkleDropFactory.deploy(await token.getAddress(), ethers.ZeroHash, bech32Prefix)
       ).to.be.revertedWithCustomError(merkleDrop, "ZeroMerkleRoot");
     });
 
     it("should reject empty bech32 prefix", async function () {
-      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       await expect(
         merkleDropFactory.deploy(await token.getAddress(), merkleRoot, "")
       ).to.be.revertedWithCustomError(merkleDrop, "EmptyPrefix");
@@ -383,12 +383,12 @@ describe("TrustlessMerkleDrop", function () {
 
     it("should fail when contract has insufficient balance", async function () {
       // deploy a new merkleDrop with no funding
-      const emptyDropFactory = await ethers.getContractFactory("TrustlessMerkleDrop");
+      const emptyDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       const emptyDrop = (await emptyDropFactory.deploy(
         await token.getAddress(),
         merkleRoot,
         bech32Prefix
-      )) as unknown as TrustlessMerkleDrop;
+      )) as unknown as TrustlessMerkleClaim;
       await emptyDrop.waitForDeployment();
       const emptyDropAddress = await emptyDrop.getAddress();
       const emptyDropChainId = (await ethers.provider.getNetwork()).chainId;
