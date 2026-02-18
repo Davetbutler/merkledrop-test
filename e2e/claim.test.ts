@@ -19,7 +19,7 @@ const MERKLE_DROP_ABI = [
   "function claimed(uint256 index) external view returns (bool)",
   "function paused() external view returns (bool)",
   "function pause() external",
-  "function recoverAirdropTokens(address to, uint256 amount) external",
+  "function recoverUnclaimedTokens(address to, uint256 amount) external",
   "function recoverERC20(address erc20, address to, uint256 amount) external",
 ];
 
@@ -155,7 +155,7 @@ describe("E2E Claim Flow", function () {
       await tx.wait();
     }
 
-    // Ensure recoverERC20 cannot be used for the airdrop token
+    // Ensure recoverERC20 cannot be used for the NIL token
     let reverted = false;
     try {
       const tx = await merkleDrop.recoverERC20(deployment.token, deployerAddress, 1n);
@@ -165,12 +165,12 @@ describe("E2E Claim Flow", function () {
     }
     expect(reverted, "recoverERC20 should revert for NIL token").to.be.true;
 
-    // Withdraw remainder via recoverAirdropTokens
+    // Withdraw remainder via recoverUnclaimedTokens
     const beforeDeployer: bigint = await token.balanceOf(deployerAddress);
     const beforeContract: bigint = await token.balanceOf(deployment.merkleDrop);
 
     if (beforeContract > 0n) {
-      const tx = await merkleDrop.recoverAirdropTokens(deployerAddress, beforeContract);
+      const tx = await merkleDrop.recoverUnclaimedTokens(deployerAddress, beforeContract);
       await tx.wait();
     }
 

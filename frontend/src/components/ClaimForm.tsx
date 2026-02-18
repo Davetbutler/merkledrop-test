@@ -160,7 +160,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     fetch(`/api/merkle?address=${encodeURIComponent(keplrConnection.address)}`)
       .then((r) => {
         if (r.status === 404) {
-          setError("This Nillion address is not eligible for the airdrop.");
+          setError("This Nillion address is not eligible to claim NIL.");
           return null;
         }
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -180,7 +180,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
 
     try {
       // build the claim message (must match contract's _buildClaimMessage)
-      const message = `Claim airdrop for ${keplrConnection.address} to ${evmAddress.toLowerCase()} on ${deployment.merkleDrop.toLowerCase()} (chain ${chainId})`;
+      const message = `Claim NIL for ${keplrConnection.address} to ${evmAddress.toLowerCase()} on ${deployment.merkleDrop.toLowerCase()} (chain ${chainId})`;
       const { signature } = await signWithKeplr(keplrConnection.address, message);
 
       // decode base64 signature to bytes then to hex

@@ -9,10 +9,10 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {CosmosVerifier} from "./lib/CosmosVerifier.sol";
 
-/// @title TrustlessMerkleDrop
-/// @notice Trustless airdrop contract that verifies Cosmos ADR-036 signatures on-chain
+/// @title TrustlessMerkleClaim
+/// @notice Trustless claiming contract that verifies Cosmos ADR-036 signatures on-chain
 /// @dev Users prove Cosmos address ownership directly to the contract without backend
-contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
+contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
     using CosmosVerifier for bytes;
     using SafeERC20 for IERC20;
 
@@ -150,7 +150,7 @@ contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
         address destination
     ) internal view returns (string memory) {
         return string(abi.encodePacked(
-            "Claim airdrop for ",
+            "Claim NIL for ",
             cosmosAddress,
             " to ",
             _addressToString(destination),
@@ -216,16 +216,16 @@ contract TrustlessMerkleDrop is Ownable, Pausable, ReentrancyGuard {
     }
 
     /// @notice Recover ERC20 tokens mistakenly sent to this contract (admin only)
-    /// @dev For recovering non-airdrop tokens. To recover the airdrop token, use recoverAirdropTokens.
+    /// @dev For recovering non-NIL tokens. To recover remaining NIL intended for claims, use recoverUnclaimedTokens.
     function recoverERC20(address erc20, address to, uint256 amount) external onlyOwner {
-        require(erc20 != address(token), "use recoverAirdropTokens");
+        require(erc20 != address(token), "use recoverUnclaimedTokens");
         require(to != address(0), "to=0");
         IERC20(erc20).safeTransfer(to, amount);
     }
 
-    /// @notice Recover remaining airdrop tokens when distribution is paused (admin only)
+    /// @notice Recover remaining unclaimed NIL when distribution is paused (admin only)
     /// @dev Requires the contract to be paused to avoid interfering with an active claim period.
-    function recoverAirdropTokens(address to, uint256 amount) external onlyOwner whenPaused {
+    function recoverUnclaimedTokens(address to, uint256 amount) external onlyOwner whenPaused {
         require(to != address(0), "to=0");
         token.safeTransfer(to, amount);
     }

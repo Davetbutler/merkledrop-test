@@ -1,4 +1,4 @@
-// ABI for TrustlessMerkleDrop contract
+// ABI for TrustlessMerkleClaim contract
 export const MERKLE_DROP_ABI = [
   {
     inputs: [

@@ -1,6 +1,6 @@
 # Nillion MerkleDrop
 
-Trustless EVM airdrop for Nillion balances using Merkle proofs and on-chain signature verification.
+Trustless EVM claiming for Nillion (NIL) balances using Merkle proofs and on-chain signature verification.
 
 What this does:
 - Take a snapshot from the Nillion chain, build a Merkle tree, and deploy the MerkleDrop contract with the root.
