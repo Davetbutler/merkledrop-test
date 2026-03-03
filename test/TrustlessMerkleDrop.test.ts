@@ -211,6 +211,34 @@ describe("TrustlessMerkleClaim", function () {
       ).to.be.revertedWithCustomError(merkleDrop, "InvalidSignature");
     });
 
+    it("should reject theft attempt when attacker signs victim claim", async function () {
+      const proof = tree.getProof(testIndex);
+      const attackerDestination = owner.address;
+
+      // victim leaf in tree belongs to testKeyPair.cosmosAddress
+      // attacker signs that message with a different private key
+      const attackerKeyPair = generateCosmosKeyPair();
+      const message = buildClaimMessage(
+        testKeyPair.cosmosAddress,
+        attackerDestination,
+        merkleDropAddress,
+        networkChainId
+      );
+      const { signature: attackerSignature } = await signAdr036Message(attackerKeyPair, message);
+
+      await expect(
+        merkleDrop.claim(
+          testIndex,
+          testAmount,
+          proof,
+          attackerDestination,
+          bytesToHex(testKeyPair.compressedPublicKey),
+          bytesToHex(attackerSignature),
+          testKeyPair.cosmosAddress
+        )
+      ).to.be.revertedWithCustomError(merkleDrop, "InvalidSignature");
+    });
+
     it("should reject signature for different destination", async function () {
       const proof = tree.getProof(testIndex);
       const signedDestination = claimer.address;
