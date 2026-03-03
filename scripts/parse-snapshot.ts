@@ -1,7 +1,19 @@
 import {writeFileSync} from "fs";
+import {createHash} from "crypto";
+import {bech32} from "bech32";
 import {SnapshotEntry} from "./types";
 
 const DEFAULT_API = "https://nillion-api.polkachu.com";
+
+// destination chain REST APIs for querying IBC bridged holders
+const IBC_CHAIN_APIS: Record<string, string> = {
+    "osmosis-1": "https://osmosis-api.polkachu.com",
+    "cosmoshub-4": "https://cosmos-rest.publicnode.com",
+};
+// bridge address on Cosmos Hub — not a user wallet, exclude from IBC holder queries
+const IBC_BRIDGE_ADDRESSES = new Set([
+    "cosmos18459fefellctc42rkvmffxr7n79zw2nsgu0kml",
+]);
 const DENOM = "unil";
 const PAGE_LIMIT = 1000;
 // 1 NIL = 1_000_000 unil
@@ -26,15 +38,6 @@ async function fetchWithRetry(url: string, headers?: Record<string, string>): Pr
     }
     throw new Error(`rate limited after ${MAX_RETRIES} retries: ${url}`);
 }
-
-// cosmos SDK module account addresses to exclude
-const MODULE_ACCOUNTS = new Set([
-    "nillion1fl48vsnmsdzcv85q5d2q4z5ajdha8yu3ag29cq", // fee_collector
-    "nillion1tygms3xhhs3yv487phx3dw4a95jn7t7lfqxwe3", // distribution
-    "nillion10d07y265gmmuvt4z0w9aw880jnsr700jx5j0ej", // gov
-    "nillion1jv65s3grqf6v6jl3dp4t6c9t9rk99cd8t7ukfg", // bonded_tokens_pool
-    "nillion1tl0w0fhfm3vlg8sq8v6t8ljg4hspakfqxqjh56", // not_bonded_tokens_pool
-]);
 
 interface DenomOwner {
     address: string;
@@ -95,6 +98,23 @@ interface DelegatorRewardsResponse {
         reward: RewardEntry[];
     }>;
     total: RewardEntry[];
+}
+
+const VESTING_ACCOUNT_TYPES = new Set([
+    "/cosmos.vesting.v1beta1.ContinuousVestingAccount",
+    "/cosmos.vesting.v1beta1.DelayedVestingAccount",
+    "/cosmos.vesting.v1beta1.PeriodicVestingAccount",
+    "/cosmos.vesting.v1beta1.PermanentLockedAccount",
+    "/cosmos.vesting.v1beta1.BaseVestingAccount",
+]);
+
+interface VestingAccountInfo {
+    address: string;
+    originalVesting: bigint;
+}
+
+interface AccountsResponse extends PaginatedResponse<any> {
+    accounts: any[];
 }
 
 async function fetchPaginated<T>(
@@ -293,6 +313,290 @@ async function fetchStakingRewards(
     return rewards;
 }
 
+async function fetchVestingAccounts(api: string, headers?: Record<string, string>): Promise<VestingAccountInfo[]> {
+    console.log("fetching vesting accounts...");
+    const accounts = await fetchPaginated<any>(
+        `${api}/cosmos/auth/v1beta1/accounts`,
+        (json: AccountsResponse) => json.accounts,
+        headers,
+    );
+
+    const vestingAccounts: VestingAccountInfo[] = [];
+    for (const acct of accounts) {
+        if (!VESTING_ACCOUNT_TYPES.has(acct["@type"])) continue;
+
+        const baseVesting = acct.base_vesting_account;
+        if (!baseVesting?.base_account?.address) continue;
+
+        const address = baseVesting.base_account.address;
+        let originalVesting = 0n;
+        for (const coin of baseVesting.original_vesting ?? []) {
+            if (coin.denom === DENOM) {
+                originalVesting += BigInt(coin.amount);
+            }
+        }
+
+        vestingAccounts.push({address, originalVesting});
+    }
+
+    console.log(`  ${vestingAccounts.length} vesting accounts found\n`);
+    return vestingAccounts;
+}
+
+async function fetchAccountBankBalance(api: string, address: string, headers?: Record<string, string>): Promise<bigint> {
+    const url = `${api}/cosmos/bank/v1beta1/balances/${address}/by_denom?denom=${DENOM}`;
+    const resp = await fetchWithRetry(url, headers);
+    if (!resp.ok) return 0n;
+    const json = await resp.json();
+    const amount = json?.balance?.amount;
+    if (!amount) return 0n;
+    return BigInt(amount);
+}
+
+interface ModuleAccount {
+    name: string;
+    base_account: { address: string };
+}
+
+interface ModuleAccountsResponse {
+    accounts: ModuleAccount[];
+}
+
+async function fetchModuleAccounts(api: string, headers?: Record<string, string>): Promise<Set<string>> {
+    console.log("fetching module accounts...");
+    const url = `${api}/cosmos/auth/v1beta1/module_accounts`;
+    const resp = await fetchWithRetry(url, headers);
+    if (!resp.ok) throw new Error(`failed to fetch module accounts: HTTP ${resp.status}`);
+    const json: ModuleAccountsResponse = await resp.json();
+
+    const excluded = new Set<string>();
+    for (const acct of json.accounts) {
+        const addr = acct.base_account?.address;
+        if (addr) {
+            excluded.add(addr);
+            console.log(`  ${acct.name}: ${addr}`);
+        }
+    }
+    console.log(`  ${excluded.size} module accounts\n`);
+    return excluded;
+}
+
+interface IBCChannel {
+    channel_id: string;
+    port_id: string;
+    counterparty: { channel_id: string; port_id: string };
+    connection_hops: string[];
+}
+
+interface IBCChannelsResponse {
+    channels: IBCChannel[];
+    pagination: { next_key: string | null; total?: string };
+}
+
+export interface IBCChannelInfo {
+    channelId: string;
+    counterpartyChannelId: string;
+    escrowAddress: string;
+    chainId: string;
+}
+
+async function fetchIBCChannels(api: string, headers?: Record<string, string>): Promise<{ escrowAccounts: Set<string>; channels: IBCChannelInfo[] }> {
+    console.log("fetching IBC channels...");
+    const url = `${api}/ibc/core/channel/v1/channels?pagination.limit=100`;
+    const resp = await fetchWithRetry(url, headers);
+    if (!resp.ok) {
+        console.log("  IBC not available, skipping\n");
+        return {escrowAccounts: new Set(), channels: []};
+    }
+    const json: IBCChannelsResponse = await resp.json();
+
+    const escrowAccounts = new Set<string>();
+    const channels: IBCChannelInfo[] = [];
+
+    for (const ch of json.channels) {
+        const escrowUrl = `${api}/ibc/apps/transfer/v1/channels/${ch.channel_id}/ports/${ch.port_id}/escrow_address`;
+        try {
+            const escrowResp = await fetchWithRetry(escrowUrl, headers);
+            if (!escrowResp.ok) continue;
+            const escrowJson: any = await escrowResp.json();
+            const addr = escrowJson.escrow_address;
+            if (!addr) continue;
+
+            escrowAccounts.add(addr);
+
+            // resolve the chain ID for this connection
+            let chainId = "";
+            if (ch.connection_hops?.[0]) {
+                const connUrl = `${api}/ibc/core/connection/v1/connections/${ch.connection_hops[0]}`;
+                const connResp = await fetchWithRetry(connUrl, headers);
+                if (connResp.ok) {
+                    const connJson: any = await connResp.json();
+                    const clientId = connJson.connection?.client_id;
+                    if (clientId) {
+                        const clientUrl = `${api}/ibc/core/client/v1/client_states/${clientId}`;
+                        const clientResp = await fetchWithRetry(clientUrl, headers);
+                        if (clientResp.ok) {
+                            const clientJson: any = await clientResp.json();
+                            chainId = clientJson.client_state?.chain_id || "";
+                        }
+                    }
+                }
+            }
+
+            channels.push({
+                channelId: ch.channel_id,
+                counterpartyChannelId: ch.counterparty.channel_id,
+                escrowAddress: addr,
+                chainId,
+            });
+            console.log(`  ${ch.channel_id} -> ${chainId} (counterparty: ${ch.counterparty.channel_id}), escrow: ${addr}`);
+        } catch {
+            // skip channels where escrow lookup fails
+        }
+    }
+    console.log(`  ${escrowAccounts.size} IBC escrow accounts, ${channels.length} channels\n`);
+    return {escrowAccounts, channels};
+}
+
+export function ibcDenomHash(counterpartyChannelId: string): string {
+    const path = `transfer/${counterpartyChannelId}/${DENOM}`;
+    return "ibc/" + createHash("sha256").update(path).digest("hex").toUpperCase();
+}
+
+export function convertBech32Prefix(address: string, newPrefix: string): string {
+    const decoded = bech32.decode(address);
+    return bech32.encode(newPrefix, decoded.words);
+}
+
+async function fetchIBCBridgedHolders(
+    channels: IBCChannelInfo[],
+    bankBalances: Map<string, bigint>,
+): Promise<Map<string, bigint>> {
+    console.log("fetching IBC bridged holders...");
+    const bridgedHolders = new Map<string, bigint>();
+
+    for (const ch of channels) {
+        const destApi = IBC_CHAIN_APIS[ch.chainId];
+        if (!destApi) {
+            console.log(`  ${ch.channelId} (${ch.chainId}): no API configured, skipping`);
+            continue;
+        }
+
+        // check if this channel has meaningful escrow balance
+        const escrowBalance = bankBalances.get(ch.escrowAddress) ?? 0n;
+        if (escrowBalance === 0n) {
+            console.log(`  ${ch.channelId} (${ch.chainId}): zero escrow, skipping`);
+            continue;
+        }
+
+        const ibcDenom = ibcDenomHash(ch.counterpartyChannelId);
+        console.log(`  ${ch.channelId} (${ch.chainId}): escrow ${escrowBalance} unil, denom ${ibcDenom.slice(0, 20)}...`);
+
+        try {
+            // not all chains support denom_owners (e.g. Osmosis returns "Not Implemented")
+            const testUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}?pagination.limit=1`;
+            const testResp = await fetchWithRetry(testUrl);
+            if (!testResp.ok) {
+                console.log(`    ${ch.chainId} does not support denom_owners (HTTP ${testResp.status}), skipping`);
+                continue;
+            }
+            const testJson: any = await testResp.json();
+            if (testJson.code || testJson.error) {
+                console.log(`    ${ch.chainId} does not support denom_owners, skipping`);
+                continue;
+            }
+
+            const owners = await fetchPaginated<DenomOwner>(
+                `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}`,
+                (json: DenomOwnersResponse) => json.denom_owners,
+            );
+
+            let skippedBridge = 0;
+            for (const owner of owners) {
+                const amount = BigInt(owner.balance.amount);
+                if (amount === 0n) continue;
+
+                if (IBC_BRIDGE_ADDRESSES.has(owner.address)) {
+                    skippedBridge++;
+                    console.log(`    skipping bridge address: ${owner.address} (${amount} unil)`);
+                    continue;
+                }
+
+                let nillionAddr: string;
+                try {
+                    nillionAddr = convertBech32Prefix(owner.address, "nillion");
+                } catch {
+                    console.log(`    skipping unconvertible address: ${owner.address}`);
+                    continue;
+                }
+
+                bridgedHolders.set(nillionAddr, (bridgedHolders.get(nillionAddr) || 0n) + amount);
+            }
+            console.log(`    ${owners.length} holders, ${skippedBridge} bridge addresses skipped`);
+        } catch (err) {
+            console.log(`    failed to query ${ch.chainId}: ${err}`);
+        }
+    }
+
+    console.log(`  ${bridgedHolders.size} unique bridged holders\n`);
+    return bridgedHolders;
+}
+
+interface CommissionResponse {
+    commission: { commission: RewardEntry[] };
+}
+
+export function valoperToAccount(valoper: string): string {
+    const decoded = bech32.decode(valoper);
+    return bech32.encode("nillion", decoded.words);
+}
+
+async function fetchValidatorCommissions(
+    api: string,
+    validators: string[],
+    headers?: Record<string, string>,
+): Promise<Map<string, bigint>> {
+    console.log(`fetching validator commission for ${validators.length} validators...`);
+    const commissions = new Map<string, bigint>();
+    let skippedErrors = 0;
+
+    for (let i = 0; i < validators.length; i++) {
+        const valAddr = validators[i];
+        const url = `${api}/cosmos/distribution/v1beta1/validators/${valAddr}/commission`;
+
+        try {
+            const resp = await fetchWithRetry(url, headers);
+            if (!resp.ok) {
+                skippedErrors++;
+                continue;
+            }
+            const json: CommissionResponse = await resp.json();
+
+            for (const entry of json.commission?.commission ?? []) {
+                if (entry.denom !== DENOM) continue;
+                const truncated = entry.amount.split(".")[0];
+                const amount = BigInt(truncated);
+                if (amount > 0n) {
+                    const accountAddr = valoperToAccount(valAddr);
+                    commissions.set(accountAddr, (commissions.get(accountAddr) || 0n) + amount);
+                }
+            }
+        } catch {
+            skippedErrors++;
+        }
+
+        if ((i + 1) % 10 === 0 || i === validators.length - 1) {
+            console.log(`  processed ${i + 1}/${validators.length} validators...`);
+        }
+    }
+
+    if (skippedErrors > 0) {
+        console.log(`  skipped ${skippedErrors} validators due to errors`);
+    }
+    console.log(`  ${commissions.size} validators with pending commission\n`);
+    return commissions;
+}
+
 function parseArgs(): { api: string; minBalance: bigint; height: string | null; outputPath: string } {
     let api = DEFAULT_API;
     let minBalance = DEFAULT_MIN_BALANCE;
@@ -331,14 +635,23 @@ async function main() {
     console.log(`height: ${effectiveHeight}`);
     console.log(`min balance: ${minBalance} unil (${Number(minBalance) / 1_000_000} NIL)\n`);
 
-    const [bankBalances, validators] = await Promise.all([
+    const [bankBalances, validators, vestingAccounts, moduleAccounts, ibcResult] = await Promise.all([
         fetchBankBalances(api, headers),
         fetchAllValidators(api, headers),
+        fetchVestingAccounts(api, headers),
+        fetchModuleAccounts(api, headers),
+        fetchIBCChannels(api, headers),
     ]);
 
-    const [delegations, unbonding] = await Promise.all([
+    const {escrowAccounts: ibcEscrowAccounts, channels: ibcChannels} = ibcResult;
+
+    // combine all excluded addresses
+    const excludedAccounts = new Set([...moduleAccounts, ...ibcEscrowAccounts]);
+
+    const [delegations, unbonding, validatorCommissions] = await Promise.all([
         fetchDelegations(api, validators, headers),
         fetchUnbonding(api, validators, headers),
+        fetchValidatorCommissions(api, validators, headers),
     ]);
 
     // collect unique delegator addresses for rewards query
@@ -347,6 +660,9 @@ async function main() {
         ...unbonding.keys(),
     ]));
     const stakingRewards = await fetchStakingRewards(api, delegatorAddrs, headers);
+
+    // fetch IBC bridged holders from destination chains
+    const ibcBridgedHolders = await fetchIBCBridgedHolders(ibcChannels, bankBalances);
 
     // merge all sources into a single map
     const totals = new Map<string, bigint>();
@@ -362,14 +678,51 @@ async function main() {
     for (const [addr, amount] of stakingRewards) {
         totals.set(addr, (totals.get(addr) || 0n) + amount);
     }
+    for (const [addr, amount] of validatorCommissions) {
+        totals.set(addr, (totals.get(addr) || 0n) + amount);
+    }
+    for (const [addr, amount] of ibcBridgedHolders) {
+        totals.set(addr, (totals.get(addr) || 0n) + amount);
+    }
 
-    // filter out module accounts and balances below minimum
+    // cross-check vesting accounts against merged totals
+    let vestingVerified = 0;
+    let vestingAdded = 0;
+    let vestingZeroOriginal = 0;
+    let vestingZeroBalance = 0;
+    for (const va of vestingAccounts) {
+        if (totals.has(va.address)) {
+            vestingVerified++;
+            continue;
+        }
+        if (va.originalVesting === 0n) {
+            vestingZeroOriginal++;
+            continue;
+        }
+
+        // fallback: query bank balance directly
+        const balance = await fetchAccountBankBalance(api, va.address, headers);
+        if (balance > 0n) {
+            totals.set(va.address, balance);
+            vestingAdded++;
+        } else {
+            vestingZeroBalance++;
+        }
+    }
+    console.log(`vesting account cross-check:`);
+    console.log(`  total vesting accounts: ${vestingAccounts.length}`);
+    console.log(`  already in totals: ${vestingVerified}`);
+    console.log(`  zero original vesting: ${vestingZeroOriginal}`);
+    console.log(`  zero bank balance: ${vestingZeroBalance}`);
+    console.log(`  added via fallback: ${vestingAdded}\n`);
+
+    // filter out module/escrow accounts and balances below minimum
     const entries: SnapshotEntry[] = [];
-    let skippedModule = 0;
+    let skippedExcluded = 0;
     let skippedDust = 0;
     for (const [addr, amount] of totals) {
-        if (MODULE_ACCOUNTS.has(addr)) {
-            skippedModule++;
+        if (excludedAccounts.has(addr)) {
+            skippedExcluded++;
             continue;
         }
         if (amount < minBalance) {
@@ -389,8 +742,11 @@ async function main() {
     console.log(`  delegators: ${delegations.size}`);
     console.log(`  unbonding: ${unbonding.size}`);
     console.log(`  pending rewards: ${stakingRewards.size}`);
+    console.log(`  validator commission: ${validatorCommissions.size}`);
+    console.log(`  IBC bridged holders: ${ibcBridgedHolders.size}`);
+    console.log(`  vesting accounts: ${vestingAccounts.length} (${vestingVerified} verified, ${vestingAdded} added)`);
     console.log(`  merged unique accounts: ${totals.size}`);
-    console.log(`  skipped (module accounts): ${skippedModule}`);
+    console.log(`  skipped (module/escrow accounts): ${skippedExcluded} (${moduleAccounts.size} module, ${ibcEscrowAccounts.size} IBC escrow)`);
     console.log(`  skipped (below min balance): ${skippedDust}`);
     console.log(`  final eligible accounts: ${entries.length}`);
 
@@ -399,7 +755,9 @@ async function main() {
     console.log(`next: npx ts-node scripts/generate-merkle-tree.ts ${outputPath}`);
 }
 
-main().catch((err) => {
-    console.error("fatal:", err);
-    process.exit(1);
-});
+if (require.main === module) {
+    main().catch((err) => {
+        console.error("fatal:", err);
+        process.exit(1);
+    });
+}
