@@ -468,6 +468,35 @@ export function convertBech32Prefix(address: string, newPrefix: string): string 
     return bech32.encode(newPrefix, decoded.words);
 }
 
+// tries path-param denom_owners, then falls back to query-param denom_owners_by_query (SDK v0.50+)
+async function fetchDenomOwners(destApi: string, ibcDenom: string): Promise<DenomOwner[] | null> {
+    // try the path-param variant first (widely supported)
+    const testUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}?pagination.limit=1`;
+    const testResp = await fetchWithRetry(testUrl);
+    if (testResp.ok) {
+        const testJson: any = await testResp.json();
+        if (!testJson.code && !testJson.error) {
+            return fetchPaginated<DenomOwner>(
+                `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}`,
+                (json: DenomOwnersResponse) => json.denom_owners,
+            );
+        }
+    }
+
+    // fallback: query-param variant (Cosmos SDK v0.50+, works on Osmosis)
+    console.log(`    path-param denom_owners not supported, trying denom_owners_by_query...`);
+    const queryUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners_by_query?denom=${encodeURIComponent(ibcDenom)}&pagination.limit=1`;
+    const queryResp = await fetchWithRetry(queryUrl);
+    if (!queryResp.ok) return null;
+    const queryJson: any = await queryResp.json();
+    if (queryJson.code || queryJson.error) return null;
+
+    return fetchPaginated<DenomOwner>(
+        `${destApi}/cosmos/bank/v1beta1/denom_owners_by_query?denom=${encodeURIComponent(ibcDenom)}`,
+        (json: DenomOwnersResponse) => json.denom_owners,
+    );
+}
+
 async function fetchIBCBridgedHolders(
     channels: IBCChannelInfo[],
     bankBalances: Map<string, bigint>,
@@ -493,23 +522,11 @@ async function fetchIBCBridgedHolders(
         console.log(`  ${ch.channelId} (${ch.chainId}): escrow ${escrowBalance} unil, denom ${ibcDenom.slice(0, 20)}...`);
 
         try {
-            // not all chains support denom_owners (e.g. Osmosis returns "Not Implemented")
-            const testUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}?pagination.limit=1`;
-            const testResp = await fetchWithRetry(testUrl);
-            if (!testResp.ok) {
-                console.log(`    ${ch.chainId} does not support denom_owners (HTTP ${testResp.status}), skipping`);
+            const owners = await fetchDenomOwners(destApi, ibcDenom);
+            if (!owners) {
+                console.log(`    ${ch.chainId} does not support denom_owners queries, skipping`);
                 continue;
             }
-            const testJson: any = await testResp.json();
-            if (testJson.code || testJson.error) {
-                console.log(`    ${ch.chainId} does not support denom_owners, skipping`);
-                continue;
-            }
-
-            const owners = await fetchPaginated<DenomOwner>(
-                `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}`,
-                (json: DenomOwnersResponse) => json.denom_owners,
-            );
 
             let skippedBridge = 0;
             for (const owner of owners) {

@@ -9,8 +9,11 @@ function npxCmd(): string {
   return process.platform === "win32" ? "npx.cmd" : "npx";
 }
 
+// snapshot fetches data from multiple chains and can take several minutes
+const SUBPROCESS_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
+
 function runTsNode(script: string, args: string[]): void {
-  execFileSync(npxCmd(), ["ts-node", script, ...args], { stdio: "inherit" });
+  execFileSync(npxCmd(), ["ts-node", script, ...args], { stdio: "inherit", timeout: SUBPROCESS_TIMEOUT_MS });
 }
 
 function ensureFileExists(path: string, message: string): void {
