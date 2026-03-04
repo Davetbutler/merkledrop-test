@@ -120,22 +120,6 @@ interface DelegatorRewardsResponse {
     total: RewardEntry[];
 }
 
-const VESTING_ACCOUNT_TYPES = new Set([
-    "/cosmos.vesting.v1beta1.ContinuousVestingAccount",
-    "/cosmos.vesting.v1beta1.DelayedVestingAccount",
-    "/cosmos.vesting.v1beta1.PeriodicVestingAccount",
-    "/cosmos.vesting.v1beta1.PermanentLockedAccount",
-    "/cosmos.vesting.v1beta1.BaseVestingAccount",
-]);
-
-interface VestingAccountInfo {
-    address: string;
-    originalVesting: bigint;
-}
-
-interface AccountsResponse extends PaginatedResponse<any> {
-    accounts: any[];
-}
 
 async function fetchPaginated<T>(
     baseUrl: string,
@@ -331,46 +315,6 @@ async function fetchStakingRewards(
     }
     console.log(`  ${rewards.size} accounts with pending rewards\n`);
     return rewards;
-}
-
-async function fetchVestingAccounts(api: string, headers?: Record<string, string>): Promise<VestingAccountInfo[]> {
-    console.log("fetching vesting accounts...");
-    const accounts = await fetchPaginated<any>(
-        `${api}/cosmos/auth/v1beta1/accounts`,
-        (json: AccountsResponse) => json.accounts,
-        headers,
-    );
-
-    const vestingAccounts: VestingAccountInfo[] = [];
-    for (const acct of accounts) {
-        if (!VESTING_ACCOUNT_TYPES.has(acct["@type"])) continue;
-
-        const baseVesting = acct.base_vesting_account;
-        if (!baseVesting?.base_account?.address) continue;
-
-        const address = baseVesting.base_account.address;
-        let originalVesting = 0n;
-        for (const coin of baseVesting.original_vesting ?? []) {
-            if (coin.denom === DENOM) {
-                originalVesting += BigInt(coin.amount);
-            }
-        }
-
-        vestingAccounts.push({address, originalVesting});
-    }
-
-    console.log(`  ${vestingAccounts.length} vesting accounts found\n`);
-    return vestingAccounts;
-}
-
-async function fetchAccountBankBalance(api: string, address: string, headers?: Record<string, string>): Promise<bigint> {
-    const url = `${api}/cosmos/bank/v1beta1/balances/${address}/by_denom?denom=${DENOM}`;
-    const resp = await fetchWithRetry(url, headers);
-    if (!resp.ok) return 0n;
-    const json = await resp.json();
-    const amount = json?.balance?.amount;
-    if (!amount) return 0n;
-    return BigInt(amount);
 }
 
 interface ModuleAccount {
@@ -715,10 +659,9 @@ async function main() {
     console.log(`height: ${effectiveHeight}`);
     console.log(`min balance: ${minBalance} unil (${Number(minBalance) / 1_000_000} NIL)\n`);
 
-    const [bankBalances, validators, vestingAccounts, moduleAccounts, ibcResult] = await Promise.all([
+    const [bankBalances, validators, moduleAccounts, ibcResult] = await Promise.all([
         fetchBankBalances(api, headers),
         fetchAllValidators(api, headers),
-        fetchVestingAccounts(api, headers),
         fetchModuleAccounts(api, headers),
         fetchIBCChannels(api, headers),
     ]);
@@ -765,37 +708,6 @@ async function main() {
         totals.set(addr, (totals.get(addr) || 0n) + amount);
     }
 
-    // cross-check vesting accounts against merged totals
-    let vestingVerified = 0;
-    let vestingAdded = 0;
-    let vestingZeroOriginal = 0;
-    let vestingZeroBalance = 0;
-    for (const va of vestingAccounts) {
-        if (totals.has(va.address)) {
-            vestingVerified++;
-            continue;
-        }
-        if (va.originalVesting === 0n) {
-            vestingZeroOriginal++;
-            continue;
-        }
-
-        // fallback: query bank balance directly
-        const balance = await fetchAccountBankBalance(api, va.address, headers);
-        if (balance > 0n) {
-            totals.set(va.address, balance);
-            vestingAdded++;
-        } else {
-            vestingZeroBalance++;
-        }
-    }
-    console.log(`vesting account cross-check:`);
-    console.log(`  total vesting accounts: ${vestingAccounts.length}`);
-    console.log(`  already in totals: ${vestingVerified}`);
-    console.log(`  zero original vesting: ${vestingZeroOriginal}`);
-    console.log(`  zero bank balance: ${vestingZeroBalance}`);
-    console.log(`  added via fallback: ${vestingAdded}\n`);
-
     // filter out module/escrow accounts and balances below minimum
     const entries: SnapshotEntry[] = [];
     let skippedExcluded = 0;
@@ -824,7 +736,6 @@ async function main() {
     console.log(`  pending rewards: ${stakingRewards.size}`);
     console.log(`  validator commission: ${validatorCommissions.size}`);
     console.log(`  IBC bridged holders: ${ibcBridgedHolders.size}`);
-    console.log(`  vesting accounts: ${vestingAccounts.length} (${vestingVerified} verified, ${vestingAdded} added)`);
     console.log(`  merged unique accounts: ${totals.size}`);
     console.log(`  skipped (module/escrow accounts): ${skippedExcluded} (${moduleAccounts.size} module, ${ibcEscrowAccounts.size} IBC escrow)`);
     console.log(`  skipped (below min balance): ${skippedDust}`);
