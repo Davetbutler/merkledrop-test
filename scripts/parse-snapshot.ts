@@ -414,8 +414,8 @@ async function fetchIBCChannels(api: string, headers?: Record<string, string>): 
                 chainId,
             });
             console.log(`  ${ch.channel_id} -> ${chainId} (counterparty: ${ch.counterparty.channel_id}), escrow: ${addr}`);
-        } catch {
-            // skip channels where escrow lookup fails
+        } catch (err) {
+            throw new Error(`failed to look up escrow for ${ch.channel_id}: ${err}`);
         }
     }
     console.log(`  ${escrowAccounts.size} IBC escrow accounts, ${channels.length} channels\n`);
@@ -515,8 +515,7 @@ async function fetchIBCBridgedHolders(
                 chainHeaders.set(ch.chainId, {"x-cosmos-block-height": height});
                 console.log(`  ${ch.chainId}: pinned to height ${height}`);
             } catch (err) {
-                console.log(`  ${ch.chainId}: failed to fetch height, querying without pin: ${err}`);
-                chainHeaders.set(ch.chainId, {});
+                throw new Error(`failed to fetch latest height from ${ch.chainId}: ${err}`);
             }
         }
         const destHeaders = chainHeaders.get(ch.chainId);
@@ -559,19 +558,13 @@ async function fetchIBCBridgedHolders(
                     continue;
                 }
 
-                let nillionAddr: string;
-                try {
-                    nillionAddr = convertBech32Prefix(owner.address, "nillion");
-                } catch {
-                    console.log(`    skipping unconvertible address: ${owner.address}`);
-                    continue;
-                }
+                const nillionAddr = convertBech32Prefix(owner.address, "nillion");
 
                 bridgedHolders.set(nillionAddr, (bridgedHolders.get(nillionAddr) || 0n) + amount);
             }
             console.log(`    ${owners.length} holders, ${skippedBridge} bridge addresses skipped, ${skippedLP} LP pools skipped`);
         } catch (err) {
-            console.log(`    failed to query ${ch.chainId}: ${err}`);
+            throw new Error(`failed to query IBC holders on ${ch.chainId} (${ch.channelId}): ${err}`);
         }
     }
 
