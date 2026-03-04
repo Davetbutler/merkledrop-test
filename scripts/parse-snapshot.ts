@@ -5,7 +5,10 @@ import {SnapshotEntry} from "./types";
 
 const DEFAULT_API = "https://nillion-api.polkachu.com";
 
-// destination chain REST APIs for querying IBC bridged holders
+// destination chain REST APIs for querying IBC bridged holders.
+// trust assumption: we rely on a single RPC per chain. if the RPC returns
+// manipulated data, the snapshot will be incorrect. in production, consider
+// cross-checking results against a second independent RPC endpoint.
 const IBC_CHAIN_APIS: Record<string, string> = {
     "osmosis-1": "https://osmosis-api.polkachu.com",
     "cosmoshub-4": "https://cosmos-rest.publicnode.com",
@@ -13,6 +16,12 @@ const IBC_CHAIN_APIS: Record<string, string> = {
 // bridge address on Cosmos Hub — not a user wallet, exclude from IBC holder queries
 const IBC_BRIDGE_ADDRESSES = new Set([
     "cosmos18459fefellctc42rkvmffxr7n79zw2nsgu0kml",
+]);
+// osmosis LP pool module accounts — nobody can claim on behalf of a pool
+const IBC_LP_POOL_ADDRESSES = new Set([
+    "osmo180scutt0p6cs9ndn44yuvjwq6nmm33y4cn6peh8s5l2ns4z0qzdstvv3ew", // pool 3090
+    "osmo1h7pupxkej6hxzzak4gz6v5q4cmywg5yfp7ptlgjsky9kmepd9xxqmtl3u9", // pool 2854
+    "osmo1ghvnk2w8nycvdywv4acfuvsz0a9jg0a9gsueky4q7lglhxhvkfuqpdk05m", // pool 2856
 ]);
 const DENOM = "unil";
 const PAGE_LIMIT = 1000;
@@ -27,10 +36,21 @@ function sleep(ms: number): Promise<void> {
 
 async function fetchWithRetry(url: string, headers?: Record<string, string>): Promise<Response> {
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-        const resp = await fetch(url, headers ? {headers} : undefined);
+        let resp: Response;
+        try {
+            resp = await fetch(url, headers ? {headers} : undefined);
+        } catch (err: any) {
+            // retry transient network errors (DNS, connection reset, timeout)
+            if (attempt < MAX_RETRIES - 1) {
+                const delay = BASE_DELAY_MS * Math.pow(2, attempt);
+                console.log(`  network error (attempt ${attempt + 1}/${MAX_RETRIES}): ${err.message ?? err}, retrying in ${delay}ms...`);
+                await sleep(delay);
+                continue;
+            }
+            throw new Error(`network error after ${MAX_RETRIES} retries: ${url}: ${err.message ?? err}`);
+        }
         if (resp.status === 429) {
             const delay = BASE_DELAY_MS * Math.pow(2, attempt);
-            // rate limited
             await sleep(delay);
             continue;
         }
@@ -468,17 +488,27 @@ export function convertBech32Prefix(address: string, newPrefix: string): string 
     return bech32.encode(newPrefix, decoded.words);
 }
 
+async function fetchLatestHeight(api: string): Promise<string> {
+    const resp = await fetchWithRetry(`${api}/cosmos/base/tendermint/v1beta1/blocks/latest`);
+    if (!resp.ok) throw new Error(`failed to fetch latest height from ${api}: HTTP ${resp.status}`);
+    const json: any = await resp.json();
+    const height = json?.block?.header?.height;
+    if (!height) throw new Error(`could not determine latest height from ${api}`);
+    return height;
+}
+
 // tries path-param denom_owners, then falls back to query-param denom_owners_by_query (SDK v0.50+)
-async function fetchDenomOwners(destApi: string, ibcDenom: string): Promise<DenomOwner[] | null> {
+async function fetchDenomOwners(destApi: string, ibcDenom: string, headers?: Record<string, string>): Promise<DenomOwner[] | null> {
     // try the path-param variant first (widely supported)
     const testUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}?pagination.limit=1`;
-    const testResp = await fetchWithRetry(testUrl);
+    const testResp = await fetchWithRetry(testUrl, headers);
     if (testResp.ok) {
         const testJson: any = await testResp.json();
         if (!testJson.code && !testJson.error) {
             return fetchPaginated<DenomOwner>(
                 `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}`,
                 (json: DenomOwnersResponse) => json.denom_owners,
+                headers,
             );
         }
     }
@@ -486,7 +516,7 @@ async function fetchDenomOwners(destApi: string, ibcDenom: string): Promise<Deno
     // fallback: query-param variant (Cosmos SDK v0.50+, works on Osmosis)
     console.log(`    path-param denom_owners not supported, trying denom_owners_by_query...`);
     const queryUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners_by_query?denom=${encodeURIComponent(ibcDenom)}&pagination.limit=1`;
-    const queryResp = await fetchWithRetry(queryUrl);
+    const queryResp = await fetchWithRetry(queryUrl, headers);
     if (!queryResp.ok) return null;
     const queryJson: any = await queryResp.json();
     if (queryJson.code || queryJson.error) return null;
@@ -494,6 +524,7 @@ async function fetchDenomOwners(destApi: string, ibcDenom: string): Promise<Deno
     return fetchPaginated<DenomOwner>(
         `${destApi}/cosmos/bank/v1beta1/denom_owners_by_query?denom=${encodeURIComponent(ibcDenom)}`,
         (json: DenomOwnersResponse) => json.denom_owners,
+        headers,
     );
 }
 
@@ -503,6 +534,9 @@ async function fetchIBCBridgedHolders(
 ): Promise<Map<string, bigint>> {
     console.log("fetching IBC bridged holders...");
     const bridgedHolders = new Map<string, bigint>();
+
+    // pin a single height per destination chain so all queries are consistent
+    const chainHeaders = new Map<string, Record<string, string>>();
 
     for (const ch of channels) {
         const destApi = IBC_CHAIN_APIS[ch.chainId];
@@ -518,17 +552,40 @@ async function fetchIBCBridgedHolders(
             continue;
         }
 
+        // fetch and cache the height for this chain
+        if (!chainHeaders.has(ch.chainId)) {
+            try {
+                const height = await fetchLatestHeight(destApi);
+                chainHeaders.set(ch.chainId, {"x-cosmos-block-height": height});
+                console.log(`  ${ch.chainId}: pinned to height ${height}`);
+            } catch (err) {
+                console.log(`  ${ch.chainId}: failed to fetch height, querying without pin: ${err}`);
+                chainHeaders.set(ch.chainId, {});
+            }
+        }
+        const destHeaders = chainHeaders.get(ch.chainId);
+
         const ibcDenom = ibcDenomHash(ch.counterpartyChannelId);
         console.log(`  ${ch.channelId} (${ch.chainId}): escrow ${escrowBalance} unil, denom ${ibcDenom.slice(0, 20)}...`);
 
         try {
-            const owners = await fetchDenomOwners(destApi, ibcDenom);
+            const owners = await fetchDenomOwners(destApi, ibcDenom, destHeaders);
             if (!owners) {
                 console.log(`    ${ch.chainId} does not support denom_owners queries, skipping`);
                 continue;
             }
 
+            // sanity check: sum of holder balances should not exceed escrow
+            let holderSum = 0n;
+            for (const owner of owners) {
+                holderSum += BigInt(owner.balance.amount);
+            }
+            if (holderSum > escrowBalance) {
+                console.log(`    WARNING: holder sum (${holderSum}) exceeds escrow balance (${escrowBalance}) for ${ch.channelId}`);
+            }
+
             let skippedBridge = 0;
+            let skippedLP = 0;
             for (const owner of owners) {
                 const amount = BigInt(owner.balance.amount);
                 if (amount === 0n) continue;
@@ -536,6 +593,12 @@ async function fetchIBCBridgedHolders(
                 if (IBC_BRIDGE_ADDRESSES.has(owner.address)) {
                     skippedBridge++;
                     console.log(`    skipping bridge address: ${owner.address} (${amount} unil)`);
+                    continue;
+                }
+
+                if (IBC_LP_POOL_ADDRESSES.has(owner.address)) {
+                    skippedLP++;
+                    console.log(`    skipping LP pool address: ${owner.address} (${amount} unil)`);
                     continue;
                 }
 
@@ -549,7 +612,7 @@ async function fetchIBCBridgedHolders(
 
                 bridgedHolders.set(nillionAddr, (bridgedHolders.get(nillionAddr) || 0n) + amount);
             }
-            console.log(`    ${owners.length} holders, ${skippedBridge} bridge addresses skipped`);
+            console.log(`    ${owners.length} holders, ${skippedBridge} bridge addresses skipped, ${skippedLP} LP pools skipped`);
         } catch (err) {
             console.log(`    failed to query ${ch.chainId}: ${err}`);
         }
