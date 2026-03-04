@@ -472,7 +472,19 @@ async function fetchDenomOwners(destApi: string, ibcDenom: string, headers?: Rec
     );
 }
 
+async function fetchEscrowBalance(api: string, address: string, headers?: Record<string, string>): Promise<bigint> {
+    const url = `${api}/cosmos/bank/v1beta1/balances/${address}/by_denom?denom=${DENOM}`;
+    const resp = await fetchWithRetry(url, headers);
+    if (!resp.ok) return 0n;
+    const json: any = await resp.json();
+    const amount = json?.balance?.amount;
+    if (!amount) return 0n;
+    return BigInt(amount);
+}
+
 async function fetchIBCBridgedHolders(
+    api: string,
+    headers: Record<string, string>,
     channels: IBCChannelInfo[],
     bankBalances: Map<string, bigint>,
 ): Promise<Map<string, bigint>> {
@@ -519,13 +531,14 @@ async function fetchIBCBridgedHolders(
                 continue;
             }
 
-            // sanity check: sum of holder balances should not exceed escrow
+            // re-fetch escrow balance at current nillion chain height for accurate comparison
+            const freshEscrow = await fetchEscrowBalance(api, ch.escrowAddress, headers);
             let holderSum = 0n;
             for (const owner of owners) {
                 holderSum += BigInt(owner.balance.amount);
             }
-            if (holderSum > escrowBalance) {
-                console.log(`    WARNING: holder sum (${holderSum}) exceeds escrow balance (${escrowBalance}) for ${ch.channelId}`);
+            if (holderSum > freshEscrow) {
+                console.log(`    WARNING: holder sum (${holderSum}) exceeds escrow balance (${freshEscrow}) for ${ch.channelId}`);
             }
 
             let skippedBridge = 0;
@@ -685,7 +698,7 @@ async function main() {
     const stakingRewards = await fetchStakingRewards(api, delegatorAddrs, headers);
 
     // fetch IBC bridged holders from destination chains
-    const ibcBridgedHolders = await fetchIBCBridgedHolders(ibcChannels, bankBalances);
+    const ibcBridgedHolders = await fetchIBCBridgedHolders(api, headers, ibcChannels, bankBalances);
 
     // merge all sources into a single map
     const totals = new Map<string, bigint>();
