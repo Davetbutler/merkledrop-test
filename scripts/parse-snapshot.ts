@@ -18,8 +18,8 @@ const DENOM = "unil";
 const PAGE_LIMIT = 1000;
 // 1 NIL = 1_000_000 unil
 const DEFAULT_MIN_BALANCE = 1_000_000n;
-const MAX_RETRIES = 5;
-const BASE_DELAY_MS = 200;
+const MAX_RETRIES = 10;
+const BASE_DELAY_MS = 500;
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
