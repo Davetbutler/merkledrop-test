@@ -73,6 +73,9 @@ jobs:
       - name: Deploy to mainnet fork
         run: npm run deploy:dev
 
+      - name: Fund mainnet fork
+        run: npm run fund:dev
+
       - name: Install frontend dependencies
         run: cd frontend && npm install
 

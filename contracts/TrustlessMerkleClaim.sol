@@ -19,17 +19,22 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
     IERC20 public immutable token;
     bytes32 public immutable merkleRoot;
     string public bech32Prefix;
+    address public funder;
     mapping(uint256 => bool) public claimed;
 
     event Claimed(uint256 indexed index, address indexed destination, string cosmosAddress, uint256 amount);
+    event Funded(address indexed funder, uint256 amount);
 
     error AlreadyClaimed(uint256 index);
+    error AlreadyFunded();
     error InvalidProof();
     error InvalidSignature();
     error PubkeyAddressMismatch();
     error InvalidPubkeyLength();
     error InvalidSignatureLength();
+    error NotFunder();
     error ZeroAddress();
+    error ZeroAmount();
     error ZeroMerkleRoot();
     error EmptyPrefix();
 
@@ -205,6 +210,16 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
         return string(buffer);
     }
 
+    /// @notice Funds the contract with tokens for claims (requires prior ERC20 approval)
+    /// @param amount Number of tokens to transfer into the contract
+    function fund(uint256 amount) external whenNotPaused {
+        if (amount == 0) revert ZeroAmount();
+        if (funder != address(0) && funder != msg.sender) revert AlreadyFunded();
+        funder = msg.sender;
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        emit Funded(msg.sender, amount);
+    }
+
     /// @notice Pauses all claims (admin only)
     function pause() external onlyOwner {
         _pause();
@@ -223,9 +238,10 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
         IERC20(erc20).safeTransfer(to, amount);
     }
 
-    /// @notice Recover remaining unclaimed NIL when distribution is paused (admin only)
-    /// @dev Requires the contract to be paused to avoid interfering with an active claim period.
-    function recoverUnclaimedTokens(address to, uint256 amount) external onlyOwner whenPaused {
+    /// @notice Recover remaining unclaimed NIL when distribution is paused
+    /// @dev Only callable by the funder. Requires the contract to be paused.
+    function recoverUnclaimedTokens(address to, uint256 amount) external whenPaused {
+        if (msg.sender != funder) revert NotFunder();
         require(to != address(0), "to=0");
         token.safeTransfer(to, amount);
     }

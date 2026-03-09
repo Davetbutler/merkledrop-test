@@ -15,62 +15,8 @@ const DEFAULT_NIL_TOKEN = "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47";
 
 const ERC20_ABI = [
   "function balanceOf(address) view returns (uint256)",
-  "function transfer(address to, uint256 amount) returns (bool)",
   "function decimals() view returns (uint8)",
 ];
-
-// common storage slots for ERC20 _balances mapping
-const BALANCE_SLOT_CANDIDATES = [
-  // OZ ERC20Upgradeable v5 (ERC-7201 namespaced storage)
-  "0x52c63247e1f47db19d5ce0460030c497f067ca4cebf71ba98eeadabe20bace00",
-  // OZ ERC20 (non-upgradeable) — slot 0
-  ethers.zeroPadValue("0x00", 32),
-  // OZ ERC20Upgradeable v4 — slot 51
-  ethers.zeroPadValue("0x33", 32),
-];
-
-// probes common storage layouts and sets the ERC20 balance for `account`.
-// only works on a local fork (hardhat_setStorageAt must be available).
-async function setERC20Balance(tokenAddress: string, account: string, amount: bigint): Promise<void> {
-  const tokenContract = new ethers.Contract(
-    tokenAddress,
-    ["function balanceOf(address) view returns (uint256)"],
-    ethers.provider,
-  );
-
-  for (const baseSlot of BALANCE_SLOT_CANDIDATES) {
-    const slot = ethers.keccak256(
-      ethers.AbiCoder.defaultAbiCoder().encode(["address", "bytes32"], [account, baseSlot]),
-    );
-
-    const before = await ethers.provider.getStorage(tokenAddress, slot);
-    const value = ethers.zeroPadValue(ethers.toBeHex(amount), 32);
-    await ethers.provider.send("hardhat_setStorageAt", [tokenAddress, slot, value]);
-
-    const balance: bigint = await tokenContract.balanceOf(account);
-    if (balance === amount) {
-      console.log(`Set ${account} balance to ${amount} (storage slot base: ${baseSlot.slice(0, 10)}...)`);
-      return;
-    }
-
-    // restore and try next candidate
-    await ethers.provider.send("hardhat_setStorageAt", [tokenAddress, slot, before]);
-  }
-
-  throw new Error("could not find ERC20 balance storage slot — the token may use a non-standard layout");
-}
-
-type DeployContext = {
-  isFork: boolean;
-  dryRun: boolean;
-  chainId: bigint;
-  deployer: Signer;
-  deployerAddress: string;
-  token: Contract;
-  tokenAddress: string;
-  nilBalance: bigint;
-  merkleOutput: MerkleOutput;
-};
 
 function loadMerkleOutputOrThrow(): MerkleOutput {
   const path = merkleOutputPath();
@@ -162,37 +108,6 @@ async function reuseOrDeployMerkleDrop(
   return address;
 }
 
-function totalClaimableAmount(merkle: MerkleOutput): bigint {
-  return merkle.proofs.reduce((sum, p) => sum + BigInt(p.amount), 0n);
-}
-
-async function fundIfNeeded(
-  token: Contract,
-  merkleDropAddress: string,
-  totalClaimable: bigint,
-  deployerAddress: string,
-  isFork: boolean,
-  nilBalance: bigint,
-) {
-  const contractBalance: bigint = await token.balanceOf(merkleDropAddress);
-  if (contractBalance >= totalClaimable) {
-    console.log(`Contract already funded (${contractBalance} >= ${totalClaimable}), skipping`);
-    return;
-  }
-
-  const needed = totalClaimable - contractBalance;
-  if (isFork && nilBalance < needed) {
-    console.log("Fork: deployer has insufficient NIL, setting balance via storage...");
-    await setERC20Balance(await token.getAddress(), deployerAddress, needed);
-  } else if (nilBalance < needed) {
-    throw new Error(`deployer has ${nilBalance} NIL but needs ${needed} to fund the contract`);
-  }
-
-  const tx = await token.transfer(merkleDropAddress, needed);
-  await tx.wait();
-  console.log(`Transferred ${needed} NIL to ${merkleDropAddress}`);
-}
-
 function copyFrontendData(merklePath: string) {
   const frontendDataDir = "frontend/public/data";
   mkdirSync(frontendDataDir, { recursive: true });
@@ -210,7 +125,7 @@ async function main() {
   const isFork = network.name === "dev";
   const dryRun = !!process.env.DRY_RUN;
   console.log(`=== Mainnet Deploy Pipeline${isFork ? " (fork)" : ""}${dryRun ? " [DRY RUN]" : ""} ===\n`);
-  if (dryRun) console.log("Dry-run mode: validation runs normally; deployment/funding simulated.\n");
+  if (dryRun) console.log("Dry-run mode: validation runs normally; deployment simulated.\n");
 
   const merklePath = merkleOutputPath();
   const merkleOutput = loadMerkleOutputOrThrow();
@@ -228,12 +143,11 @@ async function main() {
   console.log(`Network:   ${network.name} (chain ${chainId})`);
   console.log(`NIL token: ${tokenAddress}`);
 
-  const nilBalance = await logBalances(deployerAddress, token);
+  await logBalances(deployerAddress, token);
   await ensureDecimalsWarn(token);
 
   console.log("\n--- Stage 3: Contract Deployment ---");
   console.log(`\nToken: ${tokenAddress} (existing mainnet token)`);
-  console.log("\n--- Stage 3b: Merkle Claim ---");
 
   const existing = loadDeployment();
   const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, deployer, dryRun);
@@ -246,26 +160,13 @@ async function main() {
       chainId: chainId.toString(),
       deployer: deployerAddress,
     });
-  }
 
-  console.log("\n--- Stage 3c: Fund Contract ---");
-  const totalClaimable = totalClaimableAmount(merkleOutput);
-
-  if (dryRun) {
-  console.log("[DRY RUN] Would transfer NIL to claim contract:");
-    console.log(`  total claimable: ${totalClaimable}`);
-    console.log(`  deployer NIL balance: ${nilBalance}`);
-    if (nilBalance >= totalClaimable) console.log("  deployer has sufficient balance");
-    else console.log(`  WARNING: deployer is short by ${totalClaimable - nilBalance} NIL`);
-  } else {
-    await fundIfNeeded(token, merkleDropAddress, totalClaimable, deployerAddress, isFork, nilBalance);
-  }
-
-  if (dryRun) {
-    console.log("\n=== Dry Run Complete — no transactions were sent ===");
-  } else {
     copyFrontendData(merklePath);
     console.log("\n=== Mainnet Deploy Complete ===");
+    console.log("\nNext step: fund the contract with:");
+    console.log(`  npx hardhat run scripts/fund.ts --network ${network.name}`);
+  } else {
+    console.log("\n=== Dry Run Complete — no transactions were sent ===");
   }
 }
 

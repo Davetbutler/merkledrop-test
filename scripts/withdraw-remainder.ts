@@ -19,9 +19,28 @@ async function main() {
   const token = new ethers.Contract(deployment.token, ERC20_ABI, signer);
   const merkleDrop = await ethers.getContractAt("TrustlessMerkleClaim", deployment.merkleDrop, signer);
 
-  // Ensure paused before recovering
+  const contractFunder: string = await merkleDrop.funder();
+
+  if (contractFunder === ethers.ZeroAddress) {
+    throw new Error("no funder set on contract — fund the contract first");
+  }
+
+  if (signerAddress.toLowerCase() !== contractFunder.toLowerCase()) {
+    throw new Error(
+      `signer ${signerAddress} is not the funder (${contractFunder}) — only the funder can withdraw`,
+    );
+  }
+
+  console.log(`Signer: ${signerAddress} (funder)`);
+
+  // ensure paused before recovering — only owner can pause
   const isPaused: boolean = await merkleDrop.paused();
   if (!isPaused) {
+    const contractOwner: string = await merkleDrop.owner();
+    const isAlsoOwner = signerAddress.toLowerCase() === contractOwner.toLowerCase();
+    if (!isAlsoOwner) {
+      throw new Error("contract is not paused and only the owner can pause — ask the owner to pause first");
+    }
     console.log("Not paused; pausing first...");
     await (await merkleDrop.pause()).wait();
   }
@@ -40,7 +59,7 @@ async function main() {
 
   const after = await token.balanceOf(signerAddress);
   const remaining: bigint = await token.balanceOf(deployment.merkleDrop);
-  console.log(`Deployer balance delta: ${(after - before).toString()}`);
+  console.log(`Balance delta: ${(after - before).toString()}`);
   console.log(`Contract remaining: ${remaining.toString()}`);
 }
 

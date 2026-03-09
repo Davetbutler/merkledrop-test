@@ -9,17 +9,17 @@ describe("TrustlessMerkleClaim – admin & recovery", function () {
   let merkleDrop: TrustlessMerkleClaim;
   let owner: any;
   let nonOwner: any;
+  let thirdParty: any;
   let merkleRoot: string;
 
   const bech32Prefix = "nillion";
 
   before(async function () {
-    const [o, n] = await ethers.getSigners();
+    const [o, n, t] = await ethers.getSigners();
     owner = o;
     nonOwner = n;
+    thirdParty = t;
 
-    // Minimal merkle tree: single entry so root is valid
-    // Format: [index, keccak256(cosmosAddress), amount]
     const leaves: [number, string, string][] = [
       [0, ethers.keccak256(ethers.toUtf8Bytes("nillion1test")), "1000"],
     ];
@@ -43,7 +43,7 @@ describe("TrustlessMerkleClaim – admin & recovery", function () {
     )) as unknown as TrustlessMerkleClaim;
     await merkleDrop.waitForDeployment();
 
-    // Pre-fund the claim contract with some token
+    // pre-fund the claim contract with some token (via direct mint, not fund())
     await token.mint(await merkleDrop.getAddress(), 10_000n);
   });
 
@@ -52,7 +52,6 @@ describe("TrustlessMerkleClaim – admin & recovery", function () {
   });
 
   it("allows only owner to pause/unpause", async function () {
-    // non-owner cannot pause
     await expect(merkleDrop.connect(nonOwner).pause()).to.be.revertedWithCustomError(
       merkleDrop,
       "OwnableUnauthorizedAccount"
@@ -60,7 +59,6 @@ describe("TrustlessMerkleClaim – admin & recovery", function () {
 
     await expect(merkleDrop.pause()).to.emit(merkleDrop, "Paused");
 
-    // non-owner cannot unpause
     await expect(merkleDrop.connect(nonOwner).unpause()).to.be.revertedWithCustomError(
       merkleDrop,
       "OwnableUnauthorizedAccount"
@@ -69,41 +67,163 @@ describe("TrustlessMerkleClaim – admin & recovery", function () {
     await expect(merkleDrop.unpause()).to.emit(merkleDrop, "Unpaused");
   });
 
-  it("recoverUnclaimedTokens transfers tokens only when paused and onlyOwner", async function () {
-    const recipient = nonOwner.address;
-    const amount = 1234n;
+  // --- fund() tests ---
 
-    // Not paused: should revert with ExpectedPause
-    await expect(
-      merkleDrop.recoverUnclaimedTokens(recipient, amount)
-    ).to.be.revertedWithCustomError(merkleDrop, "ExpectedPause");
+  describe("fund()", function () {
+    const fundAmount = 5000n;
 
-    // Pause as owner
-    await merkleDrop.pause();
+    it("sets funder state variable", async function () {
+      expect(await merkleDrop.funder()).to.equal(ethers.ZeroAddress);
 
-    const beforeContract = await token.balanceOf(await merkleDrop.getAddress());
-    const beforeRecipient = await token.balanceOf(recipient);
+      await token.mint(nonOwner.address, fundAmount);
+      await token.connect(nonOwner).approve(await merkleDrop.getAddress(), fundAmount);
+      await merkleDrop.connect(nonOwner).fund(fundAmount);
 
-    // non-owner cannot recover
-    await expect(
-      merkleDrop.connect(nonOwner).recoverUnclaimedTokens(recipient, amount)
-    ).to.be.revertedWithCustomError(merkleDrop, "OwnableUnauthorizedAccount");
+      expect(await merkleDrop.funder()).to.equal(nonOwner.address);
+    });
 
-    // owner recovers
-    await merkleDrop.recoverUnclaimedTokens(recipient, amount);
+    it("transfers tokens via safeTransferFrom", async function () {
+      await token.mint(nonOwner.address, fundAmount);
+      await token.connect(nonOwner).approve(await merkleDrop.getAddress(), fundAmount);
 
-    const afterContract = await token.balanceOf(await merkleDrop.getAddress());
-    const afterRecipient = await token.balanceOf(recipient);
+      const contractBefore = await token.balanceOf(await merkleDrop.getAddress());
+      const funderBefore = await token.balanceOf(nonOwner.address);
 
-    expect(afterContract).to.equal(beforeContract - amount);
-    expect(afterRecipient).to.equal(beforeRecipient + amount);
+      await merkleDrop.connect(nonOwner).fund(fundAmount);
+
+      expect(await token.balanceOf(await merkleDrop.getAddress())).to.equal(contractBefore + fundAmount);
+      expect(await token.balanceOf(nonOwner.address)).to.equal(funderBefore - fundAmount);
+    });
+
+    it("emits Funded event", async function () {
+      await token.mint(nonOwner.address, fundAmount);
+      await token.connect(nonOwner).approve(await merkleDrop.getAddress(), fundAmount);
+
+      await expect(merkleDrop.connect(nonOwner).fund(fundAmount))
+        .to.emit(merkleDrop, "Funded")
+        .withArgs(nonOwner.address, fundAmount);
+    });
+
+    it("allows same funder to top up", async function () {
+      await token.mint(nonOwner.address, fundAmount * 2n);
+      await token.connect(nonOwner).approve(await merkleDrop.getAddress(), fundAmount * 2n);
+
+      await merkleDrop.connect(nonOwner).fund(fundAmount);
+      await merkleDrop.connect(nonOwner).fund(fundAmount);
+
+      expect(await merkleDrop.funder()).to.equal(nonOwner.address);
+    });
+
+    it("reverts AlreadyFunded if different address calls after initial funding", async function () {
+      await token.mint(nonOwner.address, fundAmount);
+      await token.connect(nonOwner).approve(await merkleDrop.getAddress(), fundAmount);
+      await merkleDrop.connect(nonOwner).fund(fundAmount);
+
+      await token.mint(thirdParty.address, fundAmount);
+      await token.connect(thirdParty).approve(await merkleDrop.getAddress(), fundAmount);
+
+      await expect(
+        merkleDrop.connect(thirdParty).fund(fundAmount)
+      ).to.be.revertedWithCustomError(merkleDrop, "AlreadyFunded");
+    });
+
+    it("reverts ZeroAmount with amount=0", async function () {
+      await expect(
+        merkleDrop.connect(nonOwner).fund(0)
+      ).to.be.revertedWithCustomError(merkleDrop, "ZeroAmount");
+    });
+
+    it("reverts EnforcedPause when paused", async function () {
+      await merkleDrop.pause();
+
+      await token.mint(nonOwner.address, fundAmount);
+      await token.connect(nonOwner).approve(await merkleDrop.getAddress(), fundAmount);
+
+      await expect(
+        merkleDrop.connect(nonOwner).fund(fundAmount)
+      ).to.be.revertedWithCustomError(merkleDrop, "EnforcedPause");
+    });
   });
 
+  // --- recoverUnclaimedTokens tests ---
+
+  describe("recoverUnclaimedTokens()", function () {
+    const fundAmount = 5000n;
+
+    async function setupFunder() {
+      await token.mint(nonOwner.address, fundAmount);
+      await token.connect(nonOwner).approve(await merkleDrop.getAddress(), fundAmount);
+      await merkleDrop.connect(nonOwner).fund(fundAmount);
+    }
+
+    it("callable by funder when paused", async function () {
+      await setupFunder();
+      await merkleDrop.pause();
+
+      const amount = 1000n;
+      const beforeContract = await token.balanceOf(await merkleDrop.getAddress());
+      const beforeRecipient = await token.balanceOf(thirdParty.address);
+
+      await merkleDrop.connect(nonOwner).recoverUnclaimedTokens(thirdParty.address, amount);
+
+      expect(await token.balanceOf(await merkleDrop.getAddress())).to.equal(beforeContract - amount);
+      expect(await token.balanceOf(thirdParty.address)).to.equal(beforeRecipient + amount);
+    });
+
+    it("reverts NotFunder for owner when paused", async function () {
+      await setupFunder();
+      await merkleDrop.pause();
+
+      await expect(
+        merkleDrop.recoverUnclaimedTokens(owner.address, 100n)
+      ).to.be.revertedWithCustomError(merkleDrop, "NotFunder");
+    });
+
+    it("reverts NotFunder for random address when paused", async function () {
+      await setupFunder();
+      await merkleDrop.pause();
+
+      await expect(
+        merkleDrop.connect(thirdParty).recoverUnclaimedTokens(thirdParty.address, 100n)
+      ).to.be.revertedWithCustomError(merkleDrop, "NotFunder");
+    });
+
+    it("reverts NotFunder when no funder has been set", async function () {
+      await merkleDrop.pause();
+
+      await expect(
+        merkleDrop.recoverUnclaimedTokens(owner.address, 100n)
+      ).to.be.revertedWithCustomError(merkleDrop, "NotFunder");
+    });
+
+    it("allows funder who is also owner to recover", async function () {
+      // owner funds directly
+      await token.mint(owner.address, fundAmount);
+      await token.connect(owner).approve(await merkleDrop.getAddress(), fundAmount);
+      await merkleDrop.connect(owner).fund(fundAmount);
+
+      await merkleDrop.pause();
+
+      const amount = 1000n;
+      const beforeContract = await token.balanceOf(await merkleDrop.getAddress());
+      await merkleDrop.recoverUnclaimedTokens(owner.address, amount);
+      expect(await token.balanceOf(await merkleDrop.getAddress())).to.equal(beforeContract - amount);
+    });
+
+    it("reverts ExpectedPause for funder when not paused", async function () {
+      await setupFunder();
+
+      await expect(
+        merkleDrop.connect(nonOwner).recoverUnclaimedTokens(nonOwner.address, 100n)
+      ).to.be.revertedWithCustomError(merkleDrop, "ExpectedPause");
+    });
+  });
+
+  // --- existing recovery tests ---
+
   it("recoverERC20 moves non-NIL tokens and is onlyOwner", async function () {
-    // Send otherToken to the drop contract
     await otherToken.mint(await merkleDrop.getAddress(), 777n);
 
-    // non-owner cannot recover
     await expect(
       merkleDrop.connect(nonOwner).recoverERC20(await otherToken.getAddress(), nonOwner.address, 100n)
     ).to.be.revertedWithCustomError(merkleDrop, "OwnableUnauthorizedAccount");
@@ -131,7 +251,6 @@ describe("TrustlessMerkleClaim – admin & recovery", function () {
     await merkleDrop.transferOwnership(newOwner.address);
     expect(await merkleDrop.owner()).to.equal(newOwner.address);
 
-    // Old owner can no longer pause
     await expect(merkleDrop.pause()).to.be.revertedWithCustomError(
       merkleDrop,
       "OwnableUnauthorizedAccount"
