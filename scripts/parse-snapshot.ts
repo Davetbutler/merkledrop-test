@@ -2,8 +2,7 @@ import {writeFileSync} from "fs";
 import {createHash} from "crypto";
 import {bech32} from "bech32";
 import {SnapshotEntry} from "./types";
-
-const DEFAULT_API = "https://nillion-api.polkachu.com";
+import {DEFAULT_API, DENOM, PAGE_LIMIT, MAX_RETRIES, BASE_DELAY_MS, sleep, fetchWithRetry, fetchPaginated} from "./lib/fetch";
 
 // destination chain REST APIs for querying IBC bridged holders.
 // trust assumption: we rely on a single RPC per chain. if the RPC returns
@@ -23,41 +22,8 @@ const IBC_LP_POOL_ADDRESSES = new Set([
     "osmo1h7pupxkej6hxzzak4gz6v5q4cmywg5yfp7ptlgjsky9kmepd9xxqmtl3u9", // pool 2854
     "osmo1ghvnk2w8nycvdywv4acfuvsz0a9jg0a9gsueky4q7lglhxhvkfuqpdk05m", // pool 2856
 ]);
-const DENOM = "unil";
-const PAGE_LIMIT = 1000;
 // 1 NIL = 1_000_000 unil
 const DEFAULT_MIN_BALANCE = 1_000_000n;
-const MAX_RETRIES = 10;
-const BASE_DELAY_MS = 500;
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function fetchWithRetry(url: string, headers?: Record<string, string>): Promise<Response> {
-    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-        let resp: Response;
-        try {
-            resp = await fetch(url, headers ? {headers} : undefined);
-        } catch (err: any) {
-            // retry transient network errors (DNS, connection reset, timeout)
-            if (attempt < MAX_RETRIES - 1) {
-                const delay = BASE_DELAY_MS * Math.pow(2, attempt);
-                console.log(`  network error (attempt ${attempt + 1}/${MAX_RETRIES}): ${err.message ?? err}, retrying in ${delay}ms...`);
-                await sleep(delay);
-                continue;
-            }
-            throw new Error(`network error after ${MAX_RETRIES} retries: ${url}: ${err.message ?? err}`);
-        }
-        if (resp.status === 429) {
-            const delay = BASE_DELAY_MS * Math.pow(2, attempt);
-            await sleep(delay);
-            continue;
-        }
-        return resp;
-    }
-    throw new Error(`rate limited after ${MAX_RETRIES} retries: ${url}`);
-}
 
 interface DenomOwner {
     address: string;
@@ -120,50 +86,6 @@ interface DelegatorRewardsResponse {
     total: RewardEntry[];
 }
 
-
-async function fetchPaginated<T>(
-    baseUrl: string,
-    extractItems: (json: any) => T[],
-    headers?: Record<string, string>,
-): Promise<T[]> {
-    const all: T[] = [];
-    let nextKey: string | null = null;
-    let page = 0;
-
-    while (true) {
-        const sep = baseUrl.includes("?") ? "&" : "?";
-        let url = `${baseUrl}${sep}pagination.limit=${PAGE_LIMIT}`;
-        if (nextKey) {
-            url += `&pagination.key=${encodeURIComponent(nextKey)}`;
-        } else if (page === 0) {
-            url += `&pagination.count_total=true`;
-        }
-
-        const resp = await fetchWithRetry(url, headers);
-        if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status}: ${url}`);
-        }
-        const json = await resp.json();
-        const items = extractItems(json);
-        all.push(...items);
-
-        if (page === 0 && json.pagination?.total) {
-            console.log(`  total: ${json.pagination.total}`);
-        }
-
-        nextKey = json.pagination?.next_key || null;
-        page++;
-        if (!nextKey) break;
-
-        if (page % 10 === 0) {
-            console.log(`  fetched ${all.length} so far (page ${page})...`);
-        }
-
-        await sleep(BASE_DELAY_MS);
-    }
-
-    return all;
-}
 
 async function fetchBankBalances(api: string, headers?: Record<string, string>): Promise<Map<string, bigint>> {
     console.log("fetching bank balances...");
@@ -747,7 +669,7 @@ async function main() {
     console.log(`  skipped (below min balance): ${skippedDust}`);
     console.log(`  final eligible accounts: ${entries.length}`);
 
-    writeFileSync(outputPath, JSON.stringify(entries, null, 2));
+    writeFileSync(outputPath, JSON.stringify({height: effectiveHeight, entries}, null, 2));
     console.log(`\nwritten ${entries.length} entries to ${outputPath}`);
     console.log(`next: npx ts-node scripts/generate-merkle-tree.ts ${outputPath}`);
 }

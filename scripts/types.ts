@@ -4,6 +4,12 @@ export interface SnapshotEntry {
   amount: string; // smallest denomination (unil)
 }
 
+export interface Snapshot {
+  height: string;
+  entries: SnapshotEntry[];
+  outflowsAdjusted?: boolean;
+}
+
 export interface ClaimProof {
   index: number;
   cosmosAddress: string;

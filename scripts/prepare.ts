@@ -37,6 +37,13 @@ function stageSnapshot(snapshotPath: string): void {
   ensureFileExists(snapshotPath, `expected ${snapshotPath} after snapshot, but file not found`);
 }
 
+function stageAdjustOutflows(snapshotPath: string): void {
+  console.log("\n--- Stage 1b: Adjust IBC Outflows ---");
+  const args = [snapshotPath];
+  if (process.env.NILLION_API_URL) args.push("--api", process.env.NILLION_API_URL);
+  runTsNode("scripts/adjust-ibc-outflows.ts", args);
+}
+
 function stageMerkle(snapshotPath: string, merklePath: string, includeTestAddress: boolean): void {
   console.log("\n--- Stage 2: Merkle Tree ---");
   if (existsSync(merklePath)) {
@@ -60,6 +67,7 @@ async function main() {
   console.log(`=== Prepare Pipeline${isFork ? " (fork)" : ""} ===\n`);
 
   stageSnapshot(SNAPSHOT_PATH);
+  stageAdjustOutflows(SNAPSHOT_PATH);
   const merklePath = merkleOutputPath();
   stageMerkle(SNAPSHOT_PATH, merklePath, isFork);
 

@@ -37,8 +37,8 @@ function parseArgs(): { snapshotPath: string; includeTestAddress: boolean; outpu
 
 function loadSnapshot(snapshotPath: string): SnapshotEntry[] {
   console.log(`loading snapshot from ${snapshotPath}...`);
-  const raw = readFileSync(snapshotPath, "utf-8");
-  return JSON.parse(raw);
+  const raw = JSON.parse(readFileSync(snapshotPath, "utf-8"));
+  return Array.isArray(raw) ? raw : raw.entries;
 }
 
 function generateMerkleTree(snapshot: SnapshotEntry[]): MerkleOutput {
