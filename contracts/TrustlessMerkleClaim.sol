@@ -111,11 +111,6 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
     }
 
     /// @notice Claims tokens for a Cosmos multisig account
-    /// @dev Each individual signer signs the ADR-036 message with the multisig address as the
-    /// "signer" field, NOT their own individual address. This deviates from standard Cosmos
-    /// multisig transaction signing (where each signer signs independently with their own address)
-    /// but is necessary here because the claim message must bind to the multisig cosmos address
-    /// that appears in the merkle tree. Wallets must construct the sign doc accordingly.
     /// @param params MultisigClaimParams struct containing all claim parameters
     function claimMultisig(MultisigClaimParams calldata params) external whenNotPaused nonReentrant {
         if (params.destination == address(0)) revert ZeroAddress();
@@ -177,7 +172,6 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
         uint256[] calldata signerIndices
     ) internal view {
         string memory message = _buildClaimMessage(cosmosAddress, destination);
-        bytes32 messageHash = CosmosVerifier.buildAdr036MessageHash(cosmosAddress, message);
 
         uint256 prevIndex;
         for (uint256 i = 0; i < signatures.length; i++) {
@@ -191,6 +185,11 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
             prevIndex = signerIdx;
 
             if (signatures[i].length != 64) revert InvalidSignatureLength();
+
+            // derive each signer's individual cosmos address for the ADR-036 envelope
+            bytes20 signerAddr = CosmosVerifier.deriveCosmosAddressBytes(compressedPubkeys[signerIdx]);
+            string memory signerBech32 = CosmosVerifier.toBech32(bech32Prefix, signerAddr);
+            bytes32 messageHash = CosmosVerifier.buildAdr036MessageHash(signerBech32, message);
 
             (uint256 pubkeyX, uint256 pubkeyY) = CosmosVerifier.decompressPubkey(compressedPubkeys[signerIdx]);
             if (!CosmosVerifier.verifySignature(messageHash, signatures[i], pubkeyX, pubkeyY)) {

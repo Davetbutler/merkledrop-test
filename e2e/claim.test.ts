@@ -3,7 +3,6 @@ import { ethers } from "ethers";
 import {
   cosmosKeyPairFromPrivateKey,
   signAdr036Message,
-  signAdr036MessageAs,
   buildClaimMessage,
   bytesToHex,
   deriveMultisigAddress,
@@ -174,8 +173,8 @@ describe("E2E Claim Flow", function () {
     );
 
     // sign with signers 0 and 1 (2-of-3 threshold)
-    const sig0 = await signAdr036MessageAs(keyPairs[0], multisigAddress, message);
-    const sig1 = await signAdr036MessageAs(keyPairs[1], multisigAddress, message);
+    const sig0 = await signAdr036Message(keyPairs[0], message);
+    const sig1 = await signAdr036Message(keyPairs[1], message);
 
     const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
     const token = new ethers.Contract(deployment.token, ERC20_ABI, provider);
@@ -227,8 +226,8 @@ describe("E2E Claim Flow", function () {
       Number(deployment.chainId),
     );
 
-    const sig0 = await signAdr036MessageAs(keyPairs[0], multisigAddress, message);
-    const sig1 = await signAdr036MessageAs(keyPairs[1], multisigAddress, message);
+    const sig0 = await signAdr036Message(keyPairs[0], message);
+    const sig1 = await signAdr036Message(keyPairs[1], message);
 
     const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
 

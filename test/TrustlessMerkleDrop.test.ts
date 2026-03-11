@@ -7,7 +7,6 @@ import {
   generateCosmosKeyPair,
   cosmosKeyPairFromPrivateKey,
   signAdr036Message,
-  signAdr036MessageAs,
   buildClaimMessage,
   bytesToHex,
   deriveMultisigAddress,
@@ -587,7 +586,7 @@ describe("TrustlessMerkleClaim", function () {
       const message = buildClaimMessage(addr, destination, msMerkleDropAddress, msChainId);
       const signatures: Uint8Array[] = [];
       for (const signer of signers) {
-        const { signature } = await signAdr036MessageAs(signer, addr, message);
+        const { signature } = await signAdr036Message(signer, message);
         signatures.push(signature);
       }
       return { signatures, signerIdxs };
@@ -671,8 +670,8 @@ describe("TrustlessMerkleClaim", function () {
     it("should reject duplicate signer indices", async function () {
       const destination = claimer.address;
       const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
-      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
-      const { signature: sig2 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
+      const { signature: sig1 } = await signAdr036Message(msKeyA, message);
+      const { signature: sig2 } = await signAdr036Message(msKeyA, message);
 
       const params = makeClaimParams({
         destination,
@@ -778,8 +777,8 @@ describe("TrustlessMerkleClaim", function () {
     it("should reject signer index out of bounds", async function () {
       const destination = claimer.address;
       const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
-      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
-      const { signature: sig2 } = await signAdr036MessageAs(msKeyB, multisigAddress, message);
+      const { signature: sig1 } = await signAdr036Message(msKeyA, message);
+      const { signature: sig2 } = await signAdr036Message(msKeyB, message);
 
       const params = makeClaimParams({
         destination,
@@ -908,9 +907,9 @@ describe("TrustlessMerkleClaim", function () {
     it("should reject signatures.length != signerIndices.length", async function () {
       const destination = claimer.address;
       const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
-      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
-      const { signature: sig2 } = await signAdr036MessageAs(msKeyB, multisigAddress, message);
-      const { signature: sig3 } = await signAdr036MessageAs(msKeyC, multisigAddress, message);
+      const { signature: sig1 } = await signAdr036Message(msKeyA, message);
+      const { signature: sig2 } = await signAdr036Message(msKeyB, message);
+      const { signature: sig3 } = await signAdr036Message(msKeyC, message);
 
       // 3 signatures but only 2 indices
       const params = makeClaimParams({
@@ -954,7 +953,7 @@ describe("TrustlessMerkleClaim", function () {
 
       const destination = claimer.address;
       const message = buildClaimMessage(singleMsAddr, destination, singleDropAddr, chainId);
-      const { signature } = await signAdr036MessageAs(msKeyA, singleMsAddr, message);
+      const { signature } = await signAdr036Message(msKeyA, message);
 
       await expect(
         singleDrop.claimMultisig({
@@ -974,12 +973,8 @@ describe("TrustlessMerkleClaim", function () {
     });
 
     it("should reject claim() after index claimed via claimMultisig (reverse cross-claim)", async function () {
-      // first claim via single-key claim()
-      // we need a single-key address that's also at this index — use a separate setup
-      // Instead, verify the reverse: claim via claim() first, then claimMultisig should fail
       const destination = claimer.address;
 
-      // claim via claimMultisig first
       const { signatures, signerIdxs } = await signMultisig(
         [msKeyA, msKeyC], [0, 2], destination
       );
@@ -992,8 +987,6 @@ describe("TrustlessMerkleClaim", function () {
 
       await msMerkleDrop.claimMultisig(params);
 
-      // now try claimMultisig again on the same index — should fail
-      // (also covers: any claim() attempt on this index is blocked, tested in "share claimed bitmap")
       await expect(msMerkleDrop.claimMultisig(params))
         .to.be.revertedWithCustomError(msMerkleDrop, "AlreadyClaimed");
     });
@@ -1001,8 +994,8 @@ describe("TrustlessMerkleClaim", function () {
     it("should reject signature with wrong length in multisig", async function () {
       const destination = claimer.address;
       const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
-      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
-      const { signature: sig2 } = await signAdr036MessageAs(msKeyC, multisigAddress, message);
+      const { signature: sig1 } = await signAdr036Message(msKeyA, message);
+      const { signature: sig2 } = await signAdr036Message(msKeyC, message);
 
       // make sig2 65 bytes instead of 64
       const badSig = new Uint8Array(65);
