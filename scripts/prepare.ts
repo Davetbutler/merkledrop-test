@@ -64,12 +64,14 @@ function stageMerkle(snapshotPath: string, merklePath: string, includeTestAddres
 
 async function main() {
   const isFork = network.name === "dev";
-  console.log(`=== Prepare Pipeline${isFork ? " (fork)" : ""} ===\n`);
+  const isTestnet = network.name === "sepolia";
+  console.log(`=== Prepare Pipeline (${network.name})${isFork ? " (fork)" : ""} ===\n`);
 
   stageSnapshot(SNAPSHOT_PATH);
   stageAdjustOutflows(SNAPSHOT_PATH);
   const merklePath = merkleOutputPath();
-  stageMerkle(SNAPSHOT_PATH, merklePath, isFork);
+  // include test addresses on dev fork and testnets
+  stageMerkle(SNAPSHOT_PATH, merklePath, isFork || isTestnet);
 
   console.log("\n=== Prepare Complete ===");
   console.log(`Output: ${merklePath}`);

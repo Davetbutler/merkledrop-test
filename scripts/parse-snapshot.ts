@@ -9,7 +9,7 @@ import {DEFAULT_API, DENOM, PAGE_LIMIT, MAX_RETRIES, BASE_DELAY_MS, sleep, fetch
 // manipulated data, the snapshot will be incorrect. in production, consider
 // cross-checking results against a second independent RPC endpoint.
 const IBC_CHAIN_APIS: Record<string, string> = {
-    "osmosis-1": "https://osmosis-api.polkachu.com",
+    "osmosis-1": "https://osmosis-rest.publicnode.com",
     "cosmoshub-4": "https://cosmos-rest.publicnode.com",
 };
 // bridge address on Cosmos Hub — not a user wallet, exclude from IBC holder queries
@@ -363,35 +363,22 @@ async function fetchLatestHeight(api: string): Promise<string> {
     return height;
 }
 
-// tries path-param denom_owners, then falls back to query-param denom_owners_by_query (SDK v0.50+)
-async function fetchDenomOwners(destApi: string, ibcDenom: string, headers?: Record<string, string>): Promise<DenomOwner[] | null> {
-    // try the path-param variant first (widely supported)
-    const testUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}?pagination.limit=1`;
-    const testResp = await fetchWithRetry(testUrl, headers);
-    if (testResp.ok) {
-        const testJson: any = await testResp.json();
-        if (!testJson.code && !testJson.error) {
-            return fetchPaginated<DenomOwner>(
-                `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}`,
-                (json: DenomOwnersResponse) => json.denom_owners,
-                headers,
-            );
-        }
-    }
+// osmosis requires denom_owners_by_query (query-param); other chains use denom_owners (path-param)
+const DENOM_OWNERS_BY_QUERY_CHAINS = new Set(["osmosis-1"]);
 
-    // fallback: query-param variant (Cosmos SDK v0.50+, works on Osmosis)
-    console.log(`    path-param denom_owners not supported, trying denom_owners_by_query...`);
-    const queryUrl = `${destApi}/cosmos/bank/v1beta1/denom_owners_by_query?denom=${encodeURIComponent(ibcDenom)}&pagination.limit=1`;
-    const queryResp = await fetchWithRetry(queryUrl, headers);
-    if (!queryResp.ok) return null;
-    const queryJson: any = await queryResp.json();
-    if (queryJson.code || queryJson.error) return null;
+async function fetchDenomOwners(destApi: string, ibcDenom: string, chainId: string, headers?: Record<string, string>): Promise<DenomOwner[] | null> {
+    const useQueryParam = DENOM_OWNERS_BY_QUERY_CHAINS.has(chainId);
+    const baseUrl = useQueryParam
+        ? `${destApi}/cosmos/bank/v1beta1/denom_owners_by_query?denom=${encodeURIComponent(ibcDenom)}`
+        : `${destApi}/cosmos/bank/v1beta1/denom_owners/${encodeURIComponent(ibcDenom)}`;
 
-    return fetchPaginated<DenomOwner>(
-        `${destApi}/cosmos/bank/v1beta1/denom_owners_by_query?denom=${encodeURIComponent(ibcDenom)}`,
-        (json: DenomOwnersResponse) => json.denom_owners,
-        headers,
-    );
+    const testUrl = useQueryParam ? `${baseUrl}&pagination.limit=1` : `${baseUrl}?pagination.limit=1`;
+    const resp = await fetchWithRetry(testUrl, headers);
+    if (!resp.ok) return null;
+    const json: any = await resp.json();
+    if (json.code || json.error) return null;
+
+    return fetchPaginated<DenomOwner>(baseUrl, (j: DenomOwnersResponse) => j.denom_owners, headers);
 }
 
 async function fetchEscrowBalance(api: string, address: string, headers?: Record<string, string>): Promise<bigint> {
@@ -446,7 +433,7 @@ async function fetchIBCBridgedHolders(
         console.log(`  ${ch.channelId} (${ch.chainId}): escrow ${escrowBalance} unil, denom ${ibcDenom.slice(0, 20)}...`);
 
         try {
-            const owners = await fetchDenomOwners(destApi, ibcDenom, destHeaders);
+            const owners = await fetchDenomOwners(destApi, ibcDenom, ch.chainId, destHeaders);
             if (!owners) {
                 console.log(`    ${ch.chainId} does not support denom_owners queries, skipping`);
                 continue;

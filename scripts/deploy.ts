@@ -11,7 +11,25 @@ import {
   networkDir,
 } from "./lib/deployment";
 
-const DEFAULT_NIL_TOKEN = "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47";
+const MAINNET_NIL_TOKEN = "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47";
+
+function resolveTokenAddress(): string {
+  if (process.env.NIL_TOKEN_ADDRESS) return process.env.NIL_TOKEN_ADDRESS;
+
+  if (network.name === "mainnet" || network.name === "dev") {
+    return MAINNET_NIL_TOKEN;
+  }
+
+  // check for token in existing deployment (e.g. sepolia test token)
+  const existing = loadDeployment();
+  if (existing?.token) return existing.token;
+
+  throw new Error(
+    `no token address configured for network "${network.name}". ` +
+    `set NIL_TOKEN_ADDRESS env var or deploy a test token first:\n` +
+    `  npx hardhat run scripts/deploy-test-token.ts --network ${network.name}`,
+  );
+}
 
 const ERC20_ABI = [
   "function balanceOf(address) view returns (uint256)",
@@ -28,10 +46,14 @@ function loadMerkleOutputOrThrow(): MerkleOutput {
   return JSON.parse(readFileSync(path, "utf-8"));
 }
 
+const SUPPORTED_CHAIN_IDS = new Set([1n, 11155111n]);
+
 async function validateNetwork(isFork: boolean): Promise<bigint> {
   const chainId = (await ethers.provider.getNetwork()).chainId;
-  if (chainId !== 1n && !isFork) {
-    throw new Error(`expected mainnet (chain ID 1), got chain ID ${chainId}. run with mainnet network`);
+  if (!SUPPORTED_CHAIN_IDS.has(chainId) && !isFork) {
+    throw new Error(
+      `unsupported chain ID ${chainId}. supported: ${[...SUPPORTED_CHAIN_IDS].join(", ")} (or fork)`,
+    );
   }
   return chainId;
 }
@@ -73,6 +95,7 @@ async function reuseOrDeployMerkleDrop(
   existingAddress: string | undefined,
   merkleRoot: string,
   bech32Prefix: string,
+  tokenAddress: string,
   deployer: Signer,
   dryRun: boolean,
 ) {
@@ -90,18 +113,18 @@ async function reuseOrDeployMerkleDrop(
 
   if (dryRun) {
     console.log("[DRY RUN] Would deploy TrustlessMerkleClaim with:");
-    console.log(`  token:        ${DEFAULT_NIL_TOKEN}`);
+    console.log(`  token:        ${tokenAddress}`);
     console.log(`  merkleRoot:   ${merkleRoot}`);
     console.log(`  bech32Prefix: ${bech32Prefix}`);
     const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
-    const deployTx = await merkleDropFactory.getDeployTransaction(DEFAULT_NIL_TOKEN, merkleRoot, bech32Prefix);
+    const deployTx = await merkleDropFactory.getDeployTransaction(tokenAddress, merkleRoot, bech32Prefix);
     const estimatedGas = await ethers.provider.estimateGas({ ...deployTx, from: await deployer.getAddress() });
     console.log(`  estimated gas: ${estimatedGas}`);
     return "0x" + "0".repeat(40);
   }
 
   const merkleDropFactory = (await ethers.getContractFactory("TrustlessMerkleClaim")).connect(deployer);
-  const merkleDrop = await merkleDropFactory.deploy(DEFAULT_NIL_TOKEN, merkleRoot, bech32Prefix);
+  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot, bech32Prefix);
   await merkleDrop.waitForDeployment();
   const address = await merkleDrop.getAddress();
   console.log(`TrustlessMerkleClaim (deployed): ${address}`);
@@ -124,7 +147,7 @@ function copyFrontendData(merklePath: string) {
 async function main() {
   const isFork = network.name === "dev";
   const dryRun = !!process.env.DRY_RUN;
-  console.log(`=== Mainnet Deploy Pipeline${isFork ? " (fork)" : ""}${dryRun ? " [DRY RUN]" : ""} ===\n`);
+  console.log(`=== Deploy Pipeline (${network.name})${isFork ? " (fork)" : ""}${dryRun ? " [DRY RUN]" : ""} ===\n`);
   if (dryRun) console.log("Dry-run mode: validation runs normally; deployment simulated.\n");
 
   const merklePath = merkleOutputPath();
@@ -135,7 +158,7 @@ async function main() {
   console.log("\n--- Stage 0: Validate Prerequisites ---");
   const chainId = await validateNetwork(isFork);
 
-  const tokenAddress = DEFAULT_NIL_TOKEN;
+  const tokenAddress = resolveTokenAddress();
   const { deployer, token } = await getDeployerAndToken(tokenAddress);
   const deployerAddress = await deployer.getAddress();
 
@@ -147,10 +170,10 @@ async function main() {
   await ensureDecimalsWarn(token);
 
   console.log("\n--- Stage 3: Contract Deployment ---");
-  console.log(`\nToken: ${tokenAddress} (existing mainnet token)`);
+  console.log(`\nToken: ${tokenAddress}`);
 
   const existing = loadDeployment();
-  const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, deployer, dryRun);
+  const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, tokenAddress, deployer, dryRun);
 
   if (!dryRun) {
     saveDeployment({
@@ -162,7 +185,7 @@ async function main() {
     });
 
     copyFrontendData(merklePath);
-    console.log("\n=== Mainnet Deploy Complete ===");
+    console.log(`\n=== Deploy Complete (${network.name}) ===`);
     console.log("\nNext step: fund the contract with:");
     console.log(`  npx hardhat run scripts/fund.ts --network ${network.name}`);
   } else {

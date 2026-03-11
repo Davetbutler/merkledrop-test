@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useWriteContract, useReadContract, useChainId, useSwitchChain } from "wagmi";
-import { Hex, toHex } from "viem";
+import { useSendTransaction, useReadContract, useChainId, useSwitchChain } from "wagmi";
+import { Hex, toHex, encodeFunctionData } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
 import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "../lib/keplr";
 import { deriveMultisigAddress, hexToBytes, bytesToHex, isValidCompressedPubkey } from "../lib/multisig";
@@ -96,14 +96,21 @@ export function MultisigClaimForm({
   const [copied, setCopied] = useState(false);
   const [isFromUrl, setIsFromUrl] = useState(false);
 
-  const { writeContract, isPending: isClaimPending, isSuccess, isError, error: claimError } = useWriteContract();
+  const { sendTransaction, isPending: isClaimPending, isSuccess, isError, error: claimError, data: txHash, reset: resetTx } = useSendTransaction();
 
   const { data: isClaimed, refetch: refetchClaimed } = useReadContract({
     address: deployment?.merkleDrop as Hex,
     abi: MERKLE_DROP_ABI,
     functionName: "claimed",
     args: eligibility?.index !== undefined ? [BigInt(eligibility.index)] : undefined,
-    query: { enabled: !!deployment && eligibility?.index !== undefined },
+    query: {
+      enabled: !!deployment && eligibility?.index !== undefined,
+      refetchInterval: false,
+      refetchOnWindowFocus: false,
+      refetchOnMount: true,
+      retry: 1,
+      staleTime: Infinity,
+    },
   });
 
   // load deployment config
@@ -150,9 +157,9 @@ export function MultisigClaimForm({
     });
   })();
 
-  // track claim success
+  // track claim success — only when we have a real tx hash
   useEffect(() => {
-    if (isSuccess) {
+    if (isSuccess && txHash) {
       setStep("success");
       setStatus("Claim successful!");
       refetchClaimed();
@@ -160,7 +167,7 @@ export function MultisigClaimForm({
     if (isError && claimError?.message) {
       setError(parseRevertReason(claimError.message));
     }
-  }, [isSuccess, isError, claimError, refetchClaimed]);
+  }, [isSuccess, isError, claimError, refetchClaimed, txHash]);
 
   // update step based on state
   useEffect(() => {
@@ -365,8 +372,7 @@ export function MultisigClaimForm({
 
       setStatus("Submitting claim transaction...");
 
-      writeContract({
-        address: deployment.merkleDrop as Hex,
+      const data = encodeFunctionData({
         abi: MERKLE_DROP_ABI,
         functionName: "claimMultisig",
         args: [{
@@ -381,11 +387,16 @@ export function MultisigClaimForm({
           cosmosAddress: multisigAddress,
         }],
       });
+      sendTransaction({
+        to: deployment.merkleDrop as Hex,
+        data,
+        gas: 1_000_000n,
+      });
     } catch (e) {
       setError(`Claim failed: ${e instanceof Error ? e.message : "Unknown error"}`);
       setStatus("");
     }
-  }, [deployment, eligibility, evmAddress, collectedPubkeys, threshold, signatures, multisigAddress, destination, writeContract]);
+  }, [deployment, eligibility, evmAddress, collectedPubkeys, threshold, signatures, multisigAddress, destination, sendTransaction]);
 
   const handleCopyUrl = useCallback(() => {
     navigator.clipboard.writeText(shareUrl);

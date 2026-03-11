@@ -1,5 +1,5 @@
 import { createConfig, http } from "wagmi";
-import { anvil, mainnet } from "wagmi/chains";
+import { anvil, mainnet, sepolia } from "wagmi/chains";
 import { createModal, getDefaultConfig } from "@rabby-wallet/rabbykit";
 
 const network = process.env.NEXT_PUBLIC_NETWORK;
@@ -8,6 +8,7 @@ const chainConfigs = {
   // dev uses anvil --fork-url <rpc> --chain-id 31337
   "dev": { chains: [anvil] as const, transports: { [anvil.id]: http("http://127.0.0.1:8545") } },
   mainnet: { chains: [mainnet] as const, transports: { [mainnet.id]: http(process.env.NEXT_PUBLIC_MAINNET_RPC_URL || undefined) } },
+  sepolia: { chains: [sepolia] as const, transports: { [sepolia.id]: http(process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL || undefined, { retryCount: 0 }) } },
 } as const;
 
 const selected =
@@ -20,14 +21,18 @@ const selected =
 let _wagmiConfig: ReturnType<typeof createConfig> | null = null;
 export function getWagmiConfig() {
   if (!_wagmiConfig && typeof window !== "undefined") {
-    _wagmiConfig = createConfig(
-      getDefaultConfig({
-        appName: "Claim NIL",
-        projectId: process.env.NEXT_PUBLIC_WC_PROJECT_ID || "",
-        chains: selected.chains as any,
-        transports: selected.transports as any,
-      })
-    );
+    const { connectors } = getDefaultConfig({
+      appName: "Claim NIL",
+      projectId: process.env.NEXT_PUBLIC_WC_PROJECT_ID || "",
+      chains: selected.chains as any,
+      transports: selected.transports as any,
+    });
+    _wagmiConfig = createConfig({
+      chains: selected.chains as any,
+      transports: selected.transports as any,
+      connectors,
+      pollingInterval: 60_000,
+    });
   }
   return _wagmiConfig!;
 }

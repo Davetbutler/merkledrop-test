@@ -10,6 +10,7 @@ import {
 const ERC20_ABI = [
   "function balanceOf(address) view returns (uint256)",
   "function approve(address spender, uint256 amount) returns (bool)",
+  "function mint(address to, uint256 amount)",
 ];
 
 // common storage slots for ERC20 _balances mapping
@@ -99,11 +100,18 @@ async function main() {
   console.log(`Needed:           ${needed}`);
 
   let funderBalance: bigint = await token.balanceOf(funderAddress);
+  const isTestnet = network.name === "sepolia";
 
   if (isFork && funderBalance < needed) {
     console.log("Fork: funder has insufficient NIL, setting balance via storage...");
     await setERC20Balance(deployment.token, funderAddress, needed);
     funderBalance = needed;
+  } else if (isTestnet && funderBalance < needed) {
+    console.log("Testnet: minting test tokens to funder...");
+    const mintTx = await token.mint(funderAddress, needed - funderBalance);
+    await mintTx.wait();
+    funderBalance = await token.balanceOf(funderAddress);
+    console.log(`Minted. Funder balance: ${funderBalance}`);
   } else if (funderBalance < needed) {
     throw new Error(`funder has ${funderBalance} NIL but needs ${needed}`);
   }

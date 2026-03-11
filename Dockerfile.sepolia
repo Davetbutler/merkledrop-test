@@ -1,0 +1,33 @@
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+RUN apk add --no-cache python3 make g++
+
+COPY frontend/package*.json ./
+RUN npm install
+
+COPY frontend/ .
+
+# these files must already exist before building the image.
+# deployment.json is produced by the deploy script, merkle-output by the merkle tree generator.
+COPY deployments/sepolia/deployment.json public/data/deployment.json
+COPY deployments/sepolia/merkle-output.sepolia.json public/data/merkle-output.json
+
+ENV NEXT_PUBLIC_NETWORK=sepolia
+
+RUN npm run build
+
+FROM node:20-alpine AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/public ./public
+
+EXPOSE 3000
+
+CMD ["node", "server.js"]

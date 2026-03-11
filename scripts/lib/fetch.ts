@@ -22,7 +22,7 @@ export async function fetchWithRetry(url: string, headers?: Record<string, strin
             }
             throw new Error(`network error after ${MAX_RETRIES} retries: ${url}: ${err.message ?? err}`);
         }
-        if (resp.status === 429 || resp.status >= 500) {
+        if (resp.status === 429 || (resp.status >= 500 && resp.status !== 501)) {
             const delay = BASE_DELAY_MS * Math.pow(2, attempt);
             if (attempt < MAX_RETRIES - 1) {
                 await sleep(delay);
@@ -68,8 +68,8 @@ export async function fetchPaginated<T>(
         page++;
         if (!nextKey) break;
 
-        if (page % 10 === 0) {
-            console.log(`  fetched ${all.length} so far (page ${page})...`);
+        if (page % 5 === 0) {
+            console.log(`    fetched ${all.length} so far (page ${page})...`);
         }
 
         await sleep(BASE_DELAY_MS);

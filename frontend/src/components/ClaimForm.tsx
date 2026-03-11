@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useWriteContract, useReadContract, useChainId, useSwitchChain } from "wagmi";
-import { Hex, toHex } from "viem";
+import { useSendTransaction, useReadContract, useChainId, useSwitchChain } from "wagmi";
+import { Hex, toHex, encodeFunctionData } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
 import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "../lib/keplr";
 
@@ -68,14 +68,21 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   const [error, setError] = useState<string>("");
   const [claimSucceeded, setClaimSucceeded] = useState(false);
 
-  const { writeContract, isPending: isClaimPending, isSuccess, isError, error: claimError } = useWriteContract();
+  const { sendTransaction, isPending: isClaimPending, isSuccess, isError, error: claimError, data: txHash, reset: resetTx } = useSendTransaction();
 
   const { data: isClaimed, refetch: refetchClaimed, error: claimedReadError, isLoading: isClaimedLoading } = useReadContract({
     address: deployment?.merkleDrop as Hex,
     abi: MERKLE_DROP_ABI,
     functionName: "claimed",
     args: eligibility?.index !== undefined ? [BigInt(eligibility.index)] : undefined,
-    query: { enabled: !!deployment && eligibility?.index !== undefined },
+    query: {
+      enabled: !!deployment && eligibility?.index !== undefined,
+      refetchInterval: false,
+      refetchOnWindowFocus: false,
+      refetchOnMount: true,
+      retry: 1,
+      staleTime: Infinity,
+    },
   });
 
   // load deployment config
@@ -121,7 +128,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   }, [keplrConnection, eligibility, evmConnected, claimData, isClaimed, claimedStatusPending, claimSucceeded]);
 
   useEffect(() => {
-    if (isSuccess && !claimSucceeded) {
+    if (isSuccess && txHash && !claimSucceeded) {
       setClaimSucceeded(true);
       setStep("success");
       setStatus("Claim successful!");
@@ -207,8 +214,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     setStatus("Submitting claim transaction...");
 
     try {
-      writeContract({
-        address: deployment.merkleDrop as Hex,
+      const data = encodeFunctionData({
         abi: MERKLE_DROP_ABI,
         functionName: "claim",
         args: [
@@ -221,11 +227,16 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
           keplrConnection.address,
         ],
       });
+      sendTransaction({
+        to: deployment.merkleDrop as Hex,
+        data,
+        gas: 1_000_000n,
+      });
     } catch (e) {
       setError(`Claim failed: ${e instanceof Error ? e.message : "Unknown error"}`);
       setStatus("");
     }
-  }, [deployment, claimData, evmAddress, keplrConnection, writeContract]);
+  }, [deployment, claimData, evmAddress, keplrConnection, sendTransaction]);
 
   if (!deployment) {
     return (
