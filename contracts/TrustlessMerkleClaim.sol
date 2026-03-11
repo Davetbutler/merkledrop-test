@@ -37,6 +37,21 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
     error ZeroAmount();
     error ZeroMerkleRoot();
     error EmptyPrefix();
+    error InsufficientSignatures();
+    error InvalidSignerIndex();
+    error SignerIndicesNotSorted();
+
+    struct MultisigClaimParams {
+        uint256 index;
+        uint256 amount;
+        bytes32[] proof;
+        address destination;
+        bytes[] compressedPubkeys;
+        uint256 threshold;
+        bytes[] signatures;
+        uint256[] signerIndices;
+        string cosmosAddress;
+    }
 
     /// @param _token Address of the NIL token contract (must be pre-funded)
     /// @param _merkleRoot Root of the merkle tree containing all valid claims
@@ -93,6 +108,95 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
         token.safeTransfer(destination, amount);
 
         emit Claimed(index, destination, cosmosAddress, amount);
+    }
+
+    /// @notice Claims tokens for a Cosmos multisig account
+    /// @dev Each individual signer signs the ADR-036 message with the multisig address as the
+    /// "signer" field, NOT their own individual address. This deviates from standard Cosmos
+    /// multisig transaction signing (where each signer signs independently with their own address)
+    /// but is necessary here because the claim message must bind to the multisig cosmos address
+    /// that appears in the merkle tree. Wallets must construct the sign doc accordingly.
+    /// @param params MultisigClaimParams struct containing all claim parameters
+    function claimMultisig(MultisigClaimParams calldata params) external whenNotPaused nonReentrant {
+        if (params.destination == address(0)) revert ZeroAddress();
+        if (bytes(params.cosmosAddress).length == 0 || bytes(params.cosmosAddress).length > 90) revert InvalidProof();
+        if (claimed[params.index]) revert AlreadyClaimed(params.index);
+        if (params.compressedPubkeys.length == 0) revert InvalidPubkeyLength();
+        if (params.threshold == 0 || params.threshold > params.compressedPubkeys.length) revert InsufficientSignatures();
+        if (params.signatures.length != params.signerIndices.length) revert InsufficientSignatures();
+        if (params.signatures.length < params.threshold) revert InsufficientSignatures();
+
+        // step 1: derive multisig address and verify it matches
+        _verifyMultisigAddress(params.compressedPubkeys, params.threshold, params.cosmosAddress);
+
+        // step 2: verify merkle proof
+        bytes32 cosmosAddressHash = keccak256(bytes(params.cosmosAddress));
+        _verifyProof(params.index, cosmosAddressHash, params.amount, params.proof);
+
+        // step 3: verify threshold-many signatures from distinct signers
+        _verifyMultisigSignatures(
+            params.cosmosAddress,
+            params.destination,
+            params.compressedPubkeys,
+            params.signatures,
+            params.signerIndices
+        );
+
+        // step 4: mark claimed and transfer
+        claimed[params.index] = true;
+        token.safeTransfer(params.destination, params.amount);
+
+        emit Claimed(params.index, params.destination, params.cosmosAddress, params.amount);
+    }
+
+    /// @dev Verifies the multisig pubkeys + threshold derive to the claimed cosmos address
+    function _verifyMultisigAddress(
+        bytes[] calldata compressedPubkeys,
+        uint256 threshold,
+        string calldata cosmosAddress
+    ) internal view {
+        bytes[] memory pubkeysMemory = new bytes[](compressedPubkeys.length);
+        for (uint256 i = 0; i < compressedPubkeys.length; i++) {
+            pubkeysMemory[i] = compressedPubkeys[i];
+        }
+
+        bytes20 derivedAddrBytes = CosmosVerifier.deriveMultisigAddressBytes(pubkeysMemory, threshold);
+        string memory derivedAddress = CosmosVerifier.toBech32(bech32Prefix, derivedAddrBytes);
+
+        if (keccak256(bytes(_toLowerCase(derivedAddress))) != keccak256(bytes(_toLowerCase(cosmosAddress)))) {
+            revert PubkeyAddressMismatch();
+        }
+    }
+
+    /// @dev Verifies threshold-many signatures from distinct signers against the claim message
+    function _verifyMultisigSignatures(
+        string calldata cosmosAddress,
+        address destination,
+        bytes[] calldata compressedPubkeys,
+        bytes[] calldata signatures,
+        uint256[] calldata signerIndices
+    ) internal view {
+        string memory message = _buildClaimMessage(cosmosAddress, destination);
+        bytes32 messageHash = CosmosVerifier.buildAdr036MessageHash(cosmosAddress, message);
+
+        uint256 prevIndex;
+        for (uint256 i = 0; i < signatures.length; i++) {
+            uint256 signerIdx = signerIndices[i];
+
+            if (signerIdx >= compressedPubkeys.length) revert InvalidSignerIndex();
+
+            // strictly ascending order prevents duplicate signers.
+            // first iteration (i == 0) is unconditionally accepted.
+            if (i > 0 && signerIdx <= prevIndex) revert SignerIndicesNotSorted();
+            prevIndex = signerIdx;
+
+            if (signatures[i].length != 64) revert InvalidSignatureLength();
+
+            (uint256 pubkeyX, uint256 pubkeyY) = CosmosVerifier.decompressPubkey(compressedPubkeys[signerIdx]);
+            if (!CosmosVerifier.verifySignature(messageHash, signatures[i], pubkeyX, pubkeyY)) {
+                revert InvalidSignature();
+            }
+        }
     }
 
     /// @dev Verifies the compressed pubkey derives to the claimed cosmos address

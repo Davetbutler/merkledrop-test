@@ -3,19 +3,23 @@ import { ethers } from "ethers";
 import {
   cosmosKeyPairFromPrivateKey,
   signAdr036Message,
+  signAdr036MessageAs,
   buildClaimMessage,
   bytesToHex,
+  deriveMultisigAddress,
 } from "../test/helpers/cosmos-signer";
 
 const ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
 const COSMOS_PATH = "m/44'/118'/0'/0/0";
 const TEST_COSMOS_ADDRESS = "nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja";
 const FIRST_ANVIL_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const SECOND_ANVIL_ADDRESS = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 const FRONTEND_URL = "http://localhost:3000";
 const ANVIL_RPC = "http://127.0.0.1:8545";
 
 const MERKLE_DROP_ABI = [
   "function claim(uint256 index, uint256 amount, bytes32[] calldata proof, address destination, bytes calldata compressedPubkey, bytes calldata signature, string calldata cosmosAddress) external",
+  "function claimMultisig(tuple(uint256 index, uint256 amount, bytes32[] proof, address destination, bytes[] compressedPubkeys, uint256 threshold, bytes[] signatures, uint256[] signerIndices, string cosmosAddress) params) external",
   "function claimed(uint256 index) external view returns (bool)",
   "function paused() external view returns (bool)",
   "function pause() external",
@@ -142,6 +146,110 @@ describe("E2E Claim Flow", function () {
       reverted = true;
     }
     expect(reverted, "duplicate claim should have reverted").to.be.true;
+  });
+
+  it("should claim tokens via multisig (2-of-3)", async function () {
+    // derive 3 keypairs from anvil mnemonic at cosmos paths 1, 2, 3
+    const keyPairs = [1, 2, 3].map(i => {
+      const path = `m/44'/118'/0'/0/${i}`;
+      const hdNode = ethers.HDNodeWallet.fromPhrase(ANVIL_MNEMONIC, undefined, path);
+      return cosmosKeyPairFromPrivateKey(ethers.getBytes(hdNode.privateKey));
+    });
+
+    const pubkeys = keyPairs.map(kp => kp.compressedPublicKey);
+    const threshold = 2;
+    const { address: multisigAddress } = deriveMultisigAddress(pubkeys, threshold);
+
+    // fetch merkle proof for multisig address
+    const merkleRes = await fetch(`${FRONTEND_URL}/api/merkle?address=${multisigAddress}`);
+    expect(merkleRes.ok, `merkle API should return 200 for multisig address ${multisigAddress}`).to.be.true;
+    const multisigMerkle = await merkleRes.json() as MerkleResponse;
+
+    const destination = SECOND_ANVIL_ADDRESS;
+    const message = buildClaimMessage(
+      multisigAddress,
+      destination,
+      deployment.merkleDrop,
+      Number(deployment.chainId),
+    );
+
+    // sign with signers 0 and 1 (2-of-3 threshold)
+    const sig0 = await signAdr036MessageAs(keyPairs[0], multisigAddress, message);
+    const sig1 = await signAdr036MessageAs(keyPairs[1], multisigAddress, message);
+
+    const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
+    const token = new ethers.Contract(deployment.token, ERC20_ABI, provider);
+
+    const balanceBefore: bigint = await token.balanceOf(destination);
+
+    const tx = await merkleDrop.claimMultisig({
+      index: multisigMerkle.index,
+      amount: multisigMerkle.amount,
+      proof: multisigMerkle.proof,
+      destination,
+      compressedPubkeys: pubkeys.map(p => bytesToHex(p)),
+      threshold,
+      signatures: [bytesToHex(sig0.signature), bytesToHex(sig1.signature)],
+      signerIndices: [0, 1],
+      cosmosAddress: multisigAddress,
+    });
+    await tx.wait();
+
+    // verify claimed flag
+    const isClaimed = await merkleDrop.claimed(multisigMerkle.index);
+    expect(isClaimed).to.be.true;
+
+    // verify token balance
+    const balanceAfter: bigint = await token.balanceOf(destination);
+    expect(balanceAfter - balanceBefore).to.equal(BigInt(multisigMerkle.amount));
+  });
+
+  it("should reject a duplicate multisig claim", async function () {
+    const keyPairs = [1, 2, 3].map(i => {
+      const path = `m/44'/118'/0'/0/${i}`;
+      const hdNode = ethers.HDNodeWallet.fromPhrase(ANVIL_MNEMONIC, undefined, path);
+      return cosmosKeyPairFromPrivateKey(ethers.getBytes(hdNode.privateKey));
+    });
+
+    const pubkeys = keyPairs.map(kp => kp.compressedPublicKey);
+    const threshold = 2;
+    const { address: multisigAddress } = deriveMultisigAddress(pubkeys, threshold);
+
+    const merkleRes = await fetch(`${FRONTEND_URL}/api/merkle?address=${multisigAddress}`);
+    expect(merkleRes.ok).to.be.true;
+    const multisigMerkle = await merkleRes.json() as MerkleResponse;
+
+    const destination = SECOND_ANVIL_ADDRESS;
+    const message = buildClaimMessage(
+      multisigAddress,
+      destination,
+      deployment.merkleDrop,
+      Number(deployment.chainId),
+    );
+
+    const sig0 = await signAdr036MessageAs(keyPairs[0], multisigAddress, message);
+    const sig1 = await signAdr036MessageAs(keyPairs[1], multisigAddress, message);
+
+    const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
+
+    let reverted = false;
+    try {
+      const tx = await merkleDrop.claimMultisig({
+        index: multisigMerkle.index,
+        amount: multisigMerkle.amount,
+        proof: multisigMerkle.proof,
+        destination,
+        compressedPubkeys: pubkeys.map(p => bytesToHex(p)),
+        threshold,
+        signatures: [bytesToHex(sig0.signature), bytesToHex(sig1.signature)],
+        signerIndices: [0, 1],
+        cosmosAddress: multisigAddress,
+      });
+      await tx.wait();
+    } catch {
+      reverted = true;
+    }
+    expect(reverted, "duplicate multisig claim should have reverted").to.be.true;
   });
 
   it("should pause, forbid ERC20 recovery for NIL, and withdraw remainder to deployer", async function () {

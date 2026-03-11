@@ -1,13 +1,29 @@
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
-import { keccak256, toUtf8Bytes } from "ethers";
+import { keccak256, toUtf8Bytes, HDNodeWallet, getBytes } from "ethers";
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import { dirname } from "path";
 import { MerkleOutput, ClaimProof, SnapshotEntry } from "./types";
+import { cosmosKeyPairFromPrivateKey, deriveMultisigAddress } from "../test/helpers/cosmos-signer";
 
 // derived from anvil mnemonic "test test test test test test test test test test test junk"
 // using cosmos derivation path m/44'/118'/0'/0/0
 const TEST_ADDRESS = "nillion15yk64u7zc9g9k2yr2wmzeva5qgwxps6yaj3uja";
 const TEST_AMOUNT = "1000000000"; // 1000 NIL
+
+const ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
+const TEST_MULTISIG_AMOUNT = "500000000"; // 500 NIL
+const TEST_MULTISIG_THRESHOLD = 2;
+// cosmos HD paths m/44'/118'/0'/0/{1,2,3}
+const TEST_MULTISIG_KEY_INDICES = [1, 2, 3];
+
+function getTestMultisigAddress(): string {
+  const pubkeys = TEST_MULTISIG_KEY_INDICES.map(i => {
+    const hdNode = HDNodeWallet.fromPhrase(ANVIL_MNEMONIC, undefined, `m/44'/118'/0'/0/${i}`);
+    const keyPair = cosmosKeyPairFromPrivateKey(getBytes(hdNode.privateKey));
+    return keyPair.compressedPublicKey;
+  });
+  return deriveMultisigAddress(pubkeys, TEST_MULTISIG_THRESHOLD).address;
+}
 
 type LeafValue = [number, string, string];
 
@@ -95,6 +111,19 @@ if (includeTestAddress) {
       amount: TEST_AMOUNT,
     });
     console.log(`appended test address ${TEST_ADDRESS} (${TEST_AMOUNT} unil)\n`);
+  }
+
+  const multisigAddr = getTestMultisigAddress();
+  const existingMs = snapshot.find((e) => e.cosmosAddress === multisigAddr);
+  if (existingMs) {
+    console.log(`test multisig address already in snapshot at index ${existingMs.index}, skipping\n`);
+  } else {
+    snapshot.push({
+      index: snapshot.length,
+      cosmosAddress: multisigAddr,
+      amount: TEST_MULTISIG_AMOUNT,
+    });
+    console.log(`appended test multisig address ${multisigAddr} (${TEST_MULTISIG_AMOUNT} unil)\n`);
   }
 }
 

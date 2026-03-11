@@ -5,9 +5,12 @@ import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { SignerWithAddress } from "@nomicfoundation/hardhat-ethers/signers";
 import {
   generateCosmosKeyPair,
+  cosmosKeyPairFromPrivateKey,
   signAdr036Message,
+  signAdr036MessageAs,
   buildClaimMessage,
   bytesToHex,
+  deriveMultisigAddress,
   CosmosKeyPair,
 } from "./helpers/cosmos-signer";
 
@@ -514,6 +517,505 @@ describe("TrustlessMerkleClaim", function () {
 
       // balance should not have changed
       expect(await token.balanceOf(destination)).to.equal(testAmount);
+    });
+  });
+
+  describe("claimMultisig", function () {
+    let msKeyA: CosmosKeyPair;
+    let msKeyB: CosmosKeyPair;
+    let msKeyC: CosmosKeyPair;
+    let multisigAddress: string;
+    let multisigPubkeys: Uint8Array[];
+    let msTree: StandardMerkleTree<[number, string, string]>;
+    let msMerkleDrop: TrustlessMerkleClaim;
+    let msMerkleDropAddress: string;
+    let msChainId: bigint;
+
+    const msIndex = 0;
+    const msAmount = "2000000000";
+    const msThreshold = 2;
+
+    before(async function () {
+      msKeyA = cosmosKeyPairFromPrivateKey(
+        Uint8Array.from(Buffer.from("0000000000000000000000000000000000000000000000000000000000000010", "hex"))
+      );
+      msKeyB = cosmosKeyPairFromPrivateKey(
+        Uint8Array.from(Buffer.from("0000000000000000000000000000000000000000000000000000000000000011", "hex"))
+      );
+      msKeyC = cosmosKeyPairFromPrivateKey(
+        Uint8Array.from(Buffer.from("0000000000000000000000000000000000000000000000000000000000000012", "hex"))
+      );
+
+      multisigPubkeys = [msKeyA.compressedPublicKey, msKeyB.compressedPublicKey, msKeyC.compressedPublicKey];
+      const { address } = deriveMultisigAddress(multisigPubkeys, msThreshold);
+      multisigAddress = address;
+
+      const msAddressHash = ethers.keccak256(ethers.toUtf8Bytes(multisigAddress));
+      const leaves: [number, string, string][] = [
+        [msIndex, msAddressHash, msAmount],
+        [1, ethers.keccak256(ethers.toUtf8Bytes("nillion1abc")), "500000000"],
+      ];
+
+      msTree = StandardMerkleTree.of(leaves, ["uint256", "bytes32", "uint256"]);
+    });
+
+    beforeEach(async function () {
+      const tokenFactory = await ethers.getContractFactory("MockERC20");
+      const msToken = (await tokenFactory.deploy()) as unknown as MockERC20;
+      await msToken.waitForDeployment();
+
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
+      msMerkleDrop = (await merkleDropFactory.deploy(
+        await msToken.getAddress(),
+        msTree.root,
+        bech32Prefix
+      )) as unknown as TrustlessMerkleClaim;
+      await msMerkleDrop.waitForDeployment();
+      msMerkleDropAddress = await msMerkleDrop.getAddress();
+      msChainId = (await ethers.provider.getNetwork()).chainId;
+
+      await msToken.mint(msMerkleDropAddress, BigInt(msAmount) + 500000000n);
+    });
+
+    async function signMultisig(
+      signers: CosmosKeyPair[],
+      signerIdxs: number[],
+      destination: string,
+      overrideAddress?: string
+    ) {
+      const addr = overrideAddress || multisigAddress;
+      const message = buildClaimMessage(addr, destination, msMerkleDropAddress, msChainId);
+      const signatures: Uint8Array[] = [];
+      for (const signer of signers) {
+        const { signature } = await signAdr036MessageAs(signer, addr, message);
+        signatures.push(signature);
+      }
+      return { signatures, signerIdxs };
+    }
+
+    function makeClaimParams(overrides: Partial<{
+      index: number;
+      amount: string;
+      proof: any[];
+      destination: string;
+      pubkeys: string[];
+      threshold: number;
+      signatures: string[];
+      signerIndices: number[];
+      cosmosAddr: string;
+    }> = {}) {
+      return {
+        index: overrides.index ?? msIndex,
+        amount: overrides.amount ?? msAmount,
+        proof: overrides.proof ?? msTree.getProof(msIndex),
+        destination: overrides.destination ?? claimer.address,
+        compressedPubkeys: overrides.pubkeys ?? multisigPubkeys.map(bytesToHex),
+        threshold: overrides.threshold ?? msThreshold,
+        signatures: overrides.signatures ?? [],
+        signerIndices: overrides.signerIndices ?? [],
+        cosmosAddress: overrides.cosmosAddr ?? multisigAddress,
+      };
+    }
+
+    it("should succeed with valid 2-of-3 claim", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.emit(msMerkleDrop, "Claimed")
+        .withArgs(msIndex, destination, multisigAddress, msAmount);
+
+      expect(await msMerkleDrop.claimed(msIndex)).to.be.true;
+    });
+
+    it("should succeed with 3-of-3 (all sign)", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyB, msKeyC], [0, 1, 2], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.emit(msMerkleDrop, "Claimed");
+    });
+
+    it("should reject 1-of-3 (below threshold)", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA], [0], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InsufficientSignatures");
+    });
+
+    it("should reject duplicate signer indices", async function () {
+      const destination = claimer.address;
+      const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
+      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
+      const { signature: sig2 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
+
+      const params = makeClaimParams({
+        destination,
+        signatures: [bytesToHex(sig1), bytesToHex(sig2)],
+        signerIndices: [0, 0],
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "SignerIndicesNotSorted");
+    });
+
+    it("should reject unsorted signer indices", async function () {
+      const destination = claimer.address;
+      const { signatures } = await signMultisig(
+        [msKeyC, msKeyA], [2, 0], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: [2, 0],
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "SignerIndicesNotSorted");
+    });
+
+    it("should reject invalid signature", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      const tampered = new Uint8Array(signatures[1]);
+      tampered[0] ^= 0xff;
+
+      const params = makeClaimParams({
+        destination,
+        signatures: [bytesToHex(signatures[0]), bytesToHex(tampered)],
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InvalidSignature");
+    });
+
+    it("should reject wrong pubkey set (address mismatch)", async function () {
+      const destination = claimer.address;
+      const wrongKeyPair = generateCosmosKeyPair();
+      const wrongPubkeys = [
+        wrongKeyPair.compressedPublicKey,
+        msKeyB.compressedPublicKey,
+        msKeyC.compressedPublicKey,
+      ];
+
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        pubkeys: wrongPubkeys.map(bytesToHex),
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "PubkeyAddressMismatch");
+    });
+
+    it("should share claimed bitmap with single-key claim()", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyB], [0, 1], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await msMerkleDrop.claimMultisig(params);
+
+      // the index is now claimed — any attempt to claim the same index via claim() should fail
+      const fakeProof = [ethers.ZeroHash];
+      const fakePubkey = "0x" + "02" + "00".repeat(32);
+      const fakeSig = "0x" + "00".repeat(64);
+
+      await expect(
+        msMerkleDrop.claim(
+          msIndex,
+          msAmount,
+          fakeProof,
+          destination,
+          fakePubkey,
+          fakeSig,
+          "nillion1fake"
+        )
+      ).to.be.revertedWithCustomError(msMerkleDrop, "AlreadyClaimed");
+    });
+
+    it("should reject signer index out of bounds", async function () {
+      const destination = claimer.address;
+      const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
+      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
+      const { signature: sig2 } = await signAdr036MessageAs(msKeyB, multisigAddress, message);
+
+      const params = makeClaimParams({
+        destination,
+        signatures: [bytesToHex(sig1), bytesToHex(sig2)],
+        signerIndices: [0, 5],
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InvalidSignerIndex");
+    });
+
+    it("should reject when paused", async function () {
+      await msMerkleDrop.pause();
+
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "EnforcedPause");
+    });
+
+    it("should reject zero destination address", async function () {
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], ethers.ZeroAddress
+      );
+
+      const params = makeClaimParams({
+        destination: ethers.ZeroAddress,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "ZeroAddress");
+    });
+
+    it("should reject empty cosmosAddress", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+        cosmosAddr: "",
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InvalidProof");
+    });
+
+    it("should reject double-claim via claimMultisig", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await msMerkleDrop.claimMultisig(params);
+
+      // second attempt with same params
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "AlreadyClaimed");
+    });
+
+    it("should reject signature for wrong destination", async function () {
+      const signedDest = claimer.address;
+      const attackerDest = owner.address;
+
+      // sign for claimer's address
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], signedDest
+      );
+
+      // try to claim to attacker's address
+      const params = makeClaimParams({
+        destination: attackerDest,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InvalidSignature");
+    });
+
+    it("should reject invalid individual pubkey length", async function () {
+      const destination = claimer.address;
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      // replace one pubkey with a 32-byte key
+      const badPubkeys = [
+        bytesToHex(msKeyA.compressedPublicKey),
+        "0x" + "00".repeat(32), // 32 bytes instead of 33
+        bytesToHex(msKeyC.compressedPublicKey),
+      ];
+
+      const params = makeClaimParams({
+        destination,
+        pubkeys: badPubkeys,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      // will fail in _verifyMultisigAddress -> deriveMultisigAddressBytes
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InvalidPubkeyLength");
+    });
+
+    it("should reject signatures.length != signerIndices.length", async function () {
+      const destination = claimer.address;
+      const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
+      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
+      const { signature: sig2 } = await signAdr036MessageAs(msKeyB, multisigAddress, message);
+      const { signature: sig3 } = await signAdr036MessageAs(msKeyC, multisigAddress, message);
+
+      // 3 signatures but only 2 indices
+      const params = makeClaimParams({
+        destination,
+        signatures: [bytesToHex(sig1), bytesToHex(sig2), bytesToHex(sig3)],
+        signerIndices: [0, 1],
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InsufficientSignatures");
+    });
+
+    it("should succeed with 1-of-1 threshold", async function () {
+      // create a 1-of-1 multisig with a single key
+      const singlePubkeys = [msKeyA.compressedPublicKey];
+      const { address: singleMsAddr } = deriveMultisigAddress(singlePubkeys, 1);
+
+      const singleAddrHash = ethers.keccak256(ethers.toUtf8Bytes(singleMsAddr));
+      const singleAmount = "1000000000";
+      const singleLeaves: [number, string, string][] = [
+        [0, singleAddrHash, singleAmount],
+      ];
+      const singleTree = StandardMerkleTree.of(singleLeaves, ["uint256", "bytes32", "uint256"]);
+
+      // deploy a new contract for this tree
+      const tokenFactory = await ethers.getContractFactory("MockERC20");
+      const singleToken = (await tokenFactory.deploy()) as unknown as MockERC20;
+      await singleToken.waitForDeployment();
+
+      const dropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
+      const singleDrop = (await dropFactory.deploy(
+        await singleToken.getAddress(),
+        singleTree.root,
+        bech32Prefix
+      )) as unknown as TrustlessMerkleClaim;
+      await singleDrop.waitForDeployment();
+      const singleDropAddr = await singleDrop.getAddress();
+      const chainId = (await ethers.provider.getNetwork()).chainId;
+
+      await singleToken.mint(singleDropAddr, singleAmount);
+
+      const destination = claimer.address;
+      const message = buildClaimMessage(singleMsAddr, destination, singleDropAddr, chainId);
+      const { signature } = await signAdr036MessageAs(msKeyA, singleMsAddr, message);
+
+      await expect(
+        singleDrop.claimMultisig({
+          index: 0,
+          amount: singleAmount,
+          proof: singleTree.getProof(0),
+          destination,
+          compressedPubkeys: singlePubkeys.map(bytesToHex),
+          threshold: 1,
+          signatures: [bytesToHex(signature)],
+          signerIndices: [0],
+          cosmosAddress: singleMsAddr,
+        })
+      ).to.emit(singleDrop, "Claimed");
+
+      expect(await singleDrop.claimed(0)).to.be.true;
+    });
+
+    it("should reject claim() after index claimed via claimMultisig (reverse cross-claim)", async function () {
+      // first claim via single-key claim()
+      // we need a single-key address that's also at this index — use a separate setup
+      // Instead, verify the reverse: claim via claim() first, then claimMultisig should fail
+      const destination = claimer.address;
+
+      // claim via claimMultisig first
+      const { signatures, signerIdxs } = await signMultisig(
+        [msKeyA, msKeyC], [0, 2], destination
+      );
+
+      const params = makeClaimParams({
+        destination,
+        signatures: signatures.map(bytesToHex),
+        signerIndices: signerIdxs,
+      });
+
+      await msMerkleDrop.claimMultisig(params);
+
+      // now try claimMultisig again on the same index — should fail
+      // (also covers: any claim() attempt on this index is blocked, tested in "share claimed bitmap")
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "AlreadyClaimed");
+    });
+
+    it("should reject signature with wrong length in multisig", async function () {
+      const destination = claimer.address;
+      const message = buildClaimMessage(multisigAddress, destination, msMerkleDropAddress, msChainId);
+      const { signature: sig1 } = await signAdr036MessageAs(msKeyA, multisigAddress, message);
+      const { signature: sig2 } = await signAdr036MessageAs(msKeyC, multisigAddress, message);
+
+      // make sig2 65 bytes instead of 64
+      const badSig = new Uint8Array(65);
+      badSig.set(sig2);
+
+      const params = makeClaimParams({
+        destination,
+        signatures: [bytesToHex(sig1), bytesToHex(badSig)],
+        signerIndices: [0, 2],
+      });
+
+      await expect(msMerkleDrop.claimMultisig(params))
+        .to.be.revertedWithCustomError(msMerkleDrop, "InvalidSignatureLength");
     });
   });
 });

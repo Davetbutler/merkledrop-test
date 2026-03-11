@@ -10,6 +10,7 @@ import {
   signAdr036Message,
   bytesToHex,
   CosmosKeyPair,
+  deriveMultisigAddress,
 } from "./helpers/cosmos-signer";
 
 describe("CosmosVerifier", function () {
@@ -317,6 +318,101 @@ describe("CosmosVerifier", function () {
         keyBy,
       );
       expect(valid).to.be.true;
+    });
+  });
+
+  describe("deriveMultisigAddressBytes", function () {
+    // key C: privkey = 2
+    let keyC: CosmosKeyPair;
+
+    before(function () {
+      const privC = Uint8Array.from(Buffer.from(
+        "0000000000000000000000000000000000000000000000000000000000000002",
+        "hex"
+      ));
+      keyC = cosmosKeyPairFromPrivateKey(privC);
+    });
+
+    it("derives correct 2-of-3 multisig address (cross-validate JS vs contract)", async function () {
+      const pubkeys = [keyA.compressedPublicKey, keyB.compressedPublicKey, keyC.compressedPublicKey];
+      const threshold = 2;
+
+      const { address: jsAddress, addressBytes: jsAddrBytes } = deriveMultisigAddress(pubkeys, threshold);
+
+      const contractAddrBytes = await harness.deriveMultisigAddressBytes(
+        pubkeys.map(bytesToHex),
+        threshold
+      );
+
+      expect(contractAddrBytes.toLowerCase()).to.equal(bytesToHex(jsAddrBytes).toLowerCase());
+
+      // also verify bech32 encoding round-trips
+      const contractBech32 = await harness.toBech32("nillion", contractAddrBytes);
+      expect(contractBech32).to.equal(jsAddress);
+    });
+
+    it("different key ordering produces different address", async function () {
+      const pubkeysABC = [keyA.compressedPublicKey, keyB.compressedPublicKey, keyC.compressedPublicKey];
+      const pubkeysBCA = [keyB.compressedPublicKey, keyC.compressedPublicKey, keyA.compressedPublicKey];
+
+      const addrABC = await harness.deriveMultisigAddressBytes(
+        pubkeysABC.map(bytesToHex),
+        2
+      );
+      const addrBCA = await harness.deriveMultisigAddressBytes(
+        pubkeysBCA.map(bytesToHex),
+        2
+      );
+
+      expect(addrABC).to.not.equal(addrBCA);
+    });
+
+    it("handles 4+ keys (2-byte varint inner length)", async function () {
+      // generate 4 keys — inner length = 2 + 40*4 = 162, needs 2-byte varint
+      const privKeys = [
+        "0000000000000000000000000000000000000000000000000000000000000001",
+        "0000000000000000000000000000000000000000000000000000000000000002",
+        "0000000000000000000000000000000000000000000000000000000000000003",
+        "0000000000000000000000000000000000000000000000000000000000000006",
+      ];
+      const keys = privKeys.map(pk =>
+        cosmosKeyPairFromPrivateKey(Uint8Array.from(Buffer.from(pk, "hex")))
+      );
+      const pubkeys = keys.map(k => k.compressedPublicKey);
+
+      const { addressBytes: jsAddrBytes } = deriveMultisigAddress(pubkeys, 2);
+
+      const contractAddrBytes = await harness.deriveMultisigAddressBytes(
+        pubkeys.map(bytesToHex),
+        2
+      );
+
+      expect(contractAddrBytes.toLowerCase()).to.equal(bytesToHex(jsAddrBytes).toLowerCase());
+    });
+
+    it("reverts on empty pubkeys", async function () {
+      await expect(
+        harness.deriveMultisigAddressBytes([], 1)
+      ).to.be.revertedWithCustomError(harness, "EmptyPubkeys");
+    });
+
+    it("reverts on threshold=0", async function () {
+      await expect(
+        harness.deriveMultisigAddressBytes([bytesToHex(keyA.compressedPublicKey)], 0)
+      ).to.be.revertedWithCustomError(harness, "InvalidThreshold");
+    });
+
+    it("reverts on threshold > numKeys", async function () {
+      await expect(
+        harness.deriveMultisigAddressBytes([bytesToHex(keyA.compressedPublicKey)], 2)
+      ).to.be.revertedWithCustomError(harness, "InvalidThreshold");
+    });
+
+    it("reverts on invalid pubkey length", async function () {
+      const shortKey = "0x" + "00".repeat(32);
+      await expect(
+        harness.deriveMultisigAddressBytes([shortKey], 1)
+      ).to.be.revertedWithCustomError(harness, "InvalidPubkeyLength");
     });
   });
 });

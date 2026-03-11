@@ -147,3 +147,70 @@ export function verifyPubkeyMatchesAddress(
   const derivedAddress = bech32.encode(BECH32_PREFIX, words);
   return derivedAddress.toLowerCase() === cosmosAddress.toLowerCase();
 }
+
+/// derives a cosmos multisig address from compressed pubkeys and threshold.
+/// replicates the amino encoding: 22C1F7E2 <varint innerLen> 08 <threshold> [12 26 EB5AE987 21 <key>]...
+/// address = sha256(amino_bytes)[:20]
+export function deriveMultisigAddress(
+  compressedPubkeys: Uint8Array[],
+  threshold: number,
+  prefix: string = BECH32_PREFIX
+): { address: string; addressBytes: Uint8Array } {
+  const numKeys = compressedPubkeys.length;
+  const innerLength = 2 + 40 * numKeys;
+
+  // build the varint for inner length
+  let varintBytes: number[];
+  if (innerLength < 128) {
+    varintBytes = [innerLength];
+  } else {
+    varintBytes = [(innerLength & 0x7f) | 0x80, innerLength >> 7];
+  }
+
+  // amino prefix
+  const parts: number[] = [0x22, 0xc1, 0xf7, 0xe2];
+
+  // varint inner length
+  parts.push(...varintBytes);
+
+  // field 1: threshold
+  parts.push(0x08, threshold);
+
+  // field 2: each pubkey
+  for (const key of compressedPubkeys) {
+    parts.push(0x12, 0x26, 0xeb, 0x5a, 0xe9, 0x87, 0x21);
+    parts.push(...key);
+  }
+
+  const buffer = Uint8Array.from(parts);
+  const hash = sha256(buffer);
+  const addressBytes = hash.slice(0, 20);
+
+  const words = bech32.toWords(addressBytes);
+  const address = bech32.encode(prefix, words);
+
+  return { address, addressBytes };
+}
+
+/// signs an ADR-036 message using the multisig address as the signer field.
+/// individual signers sign on behalf of the multisig, so the signer in the sign doc
+/// is the multisig address rather than the individual signer's address.
+export async function signAdr036MessageAs(
+  keyPair: CosmosKeyPair,
+  signerAddress: string,
+  message: string
+): Promise<CosmosSignature> {
+  const signDoc = makeAdr036SignDoc(signerAddress, message);
+  const signBytes = serializeSignDoc(signDoc);
+  const messageHash = sha256(signBytes);
+
+  const signature = await secp256k1.signAsync(messageHash, keyPair.privateKey, {
+    prehash: false,
+    lowS: true,
+  });
+
+  return {
+    signature,
+    pubkey: keyPair.compressedPublicKey,
+  };
+}

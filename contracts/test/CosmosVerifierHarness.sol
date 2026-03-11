@@ -32,4 +32,11 @@ contract CosmosVerifierHarness {
     ) external pure returns (bool) {
         return CosmosVerifier.verifySignature(messageHash, signature, pubkeyX, pubkeyY);
     }
+
+    function deriveMultisigAddressBytes(
+        bytes[] memory compressedPubkeys,
+        uint256 threshold
+    ) external view returns (bytes20) {
+        return CosmosVerifier.deriveMultisigAddressBytes(compressedPubkeys, threshold);
+    }
 }

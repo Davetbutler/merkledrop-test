@@ -45,6 +45,8 @@ library CosmosVerifier {
     error ModExpFailed();
     error Sha256Failed();
     error Ripemd160Failed();
+    error InvalidThreshold();
+    error EmptyPubkeys();
 
     /// @notice Derives the 20-byte Cosmos address from a compressed secp256k1 pubkey.
     /// @dev follows the standard cosmos address derivation: ripemd160(sha256(compressedPubkey)).
@@ -61,6 +63,78 @@ library CosmosVerifier {
         bytes20 ripemdHash = _ripemd160(abi.encodePacked(sha256Hash));
 
         return ripemdHash;
+    }
+
+    /// @notice Derives the 20-byte Cosmos multisig address from a set of compressed pubkeys and threshold.
+    /// @dev reconstructs the amino-encoded multisig public key and takes sha256[:20] as the address.
+    /// amino layout:
+    ///   22C1F7E2 <varint innerLen> 08 <varint threshold> [12 26 EB5AE987 21 <33-byte key>]...
+    /// address = sha256(amino_bytes)[:20] (multisig uses sha256 only, not ripemd160(sha256(...))).
+    /// @param compressedPubkeys ordered set of 33-byte compressed secp256k1 public keys
+    /// @param threshold minimum number of signers required
+    /// @return 20-byte raw multisig address bytes
+    function deriveMultisigAddressBytes(
+        bytes[] memory compressedPubkeys,
+        uint256 threshold
+    ) internal view returns (bytes20) {
+        uint256 numKeys = compressedPubkeys.length;
+        if (numKeys == 0) revert EmptyPubkeys();
+        if (threshold == 0 || threshold > numKeys) revert InvalidThreshold();
+        // threshold must fit in a single varint byte for the amino encoding
+        if (threshold >= 128) revert InvalidThreshold();
+
+        for (uint256 i = 0; i < numKeys; i++) {
+            if (compressedPubkeys[i].length != 33) revert InvalidPubkeyLength();
+        }
+
+        // inner length = 2 (field 1: 08 + threshold byte) + 40 * numKeys (field 2: 7-byte prefix + 33-byte key each)
+        uint256 innerLength = 2 + (40 * numKeys);
+
+        // varint size: 1 byte for values < 128, 2 bytes for 128+
+        uint256 varintSize = innerLength < 128 ? 1 : 2;
+
+        // total buffer: 4 (amino prefix) + varintSize + innerLength
+        bytes memory buffer = new bytes(4 + varintSize + innerLength);
+
+        uint256 offset = 0;
+
+        // amino prefix: tendermint/PubKeyMultisigThreshold
+        buffer[offset++] = 0x22;
+        buffer[offset++] = 0xC1;
+        buffer[offset++] = 0xF7;
+        buffer[offset++] = 0xE2;
+
+        // varint-encoded inner length
+        if (varintSize == 1) {
+            buffer[offset++] = bytes1(uint8(innerLength));
+        } else {
+            buffer[offset++] = bytes1(uint8((innerLength & 0x7F) | 0x80));
+            buffer[offset++] = bytes1(uint8(innerLength >> 7));
+        }
+
+        // field 1: threshold (protobuf varint, field number 1)
+        buffer[offset++] = 0x08;
+        buffer[offset++] = bytes1(uint8(threshold));
+
+        // field 2: each pubkey wrapped in amino secp256k1 envelope
+        for (uint256 i = 0; i < numKeys; i++) {
+            buffer[offset++] = 0x12; // field 2 tag
+            buffer[offset++] = 0x26; // length 38 (5 amino prefix + 33 key bytes)
+            buffer[offset++] = 0xEB; // amino prefix: tendermint/PubKeySecp256k1
+            buffer[offset++] = 0x5A;
+            buffer[offset++] = 0xE9;
+            buffer[offset++] = 0x87;
+            buffer[offset++] = 0x21; // length 33
+
+            bytes memory key = compressedPubkeys[i];
+            for (uint256 j = 0; j < 33; j++) {
+                buffer[offset++] = key[j];
+            }
+        }
+
+        // address = sha256(buffer)[:20]
+        bytes32 hash = _sha256(buffer);
+        return bytes20(hash);
     }
 
     /// @notice Builds the ADR-036 sign doc hash for signature verification.
