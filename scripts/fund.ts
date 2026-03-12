@@ -5,6 +5,7 @@ import {
   loadDeployment,
   saveDeployment,
   merkleOutputPath,
+  validateNetwork,
 } from "./lib/deployment";
 
 const ERC20_ABI = [
@@ -72,6 +73,8 @@ async function main() {
   const isFork = network.name === "dev";
   console.log(`=== Fund MerkleClaim Contract${isFork ? " (fork)" : ""} ===\n`);
 
+  await validateNetwork(isFork);
+
   const deployment = loadDeployment();
   if (!deployment) throw new Error("no deployment found — run deploy first");
 
@@ -81,7 +84,8 @@ async function main() {
   const [funder] = await ethers.getSigners();
   const funderAddress = await funder.getAddress();
   const token = new ethers.Contract(deployment.token, ERC20_ABI, funder);
-  const merkleDrop = await ethers.getContractAt("TrustlessMerkleClaim", deployment.merkleDrop, funder);
+  const merkleDropBase = await ethers.getContractAt("TrustlessMerkleClaim", deployment.merkleDrop);
+  const merkleDrop = merkleDropBase.connect(funder);
 
   console.log(`MerkleDrop: ${deployment.merkleDrop}`);
   console.log(`Token:      ${deployment.token}`);

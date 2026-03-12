@@ -10,6 +10,9 @@ export function deriveMultisigAddress(
   compressedPubkeys: Uint8Array[],
   threshold: number,
 ): string {
+  if (threshold < 1 || threshold > compressedPubkeys.length || threshold >= 128) {
+    throw new Error(`invalid threshold: ${threshold} (keys: ${compressedPubkeys.length})`);
+  }
   const numKeys = compressedPubkeys.length;
   const innerLength = 2 + 40 * numKeys;
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useSendTransaction, useReadContract, useChainId, useSwitchChain } from "wagmi";
+import { useSendTransaction, useWaitForTransactionReceipt, useReadContract, useChainId, useSwitchChain } from "wagmi";
 import { Hex, toHex, encodeFunctionData } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
 import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "../lib/keplr";
@@ -96,7 +96,9 @@ export function MultisigClaimForm({
   const [copied, setCopied] = useState(false);
   const [isFromUrl, setIsFromUrl] = useState(false);
 
-  const { sendTransaction, isPending: isClaimPending, isSuccess, isError, error: claimError, data: txHash, reset: resetTx } = useSendTransaction();
+  const { sendTransaction, isPending: isClaimPending, isError, error: claimError, data: txHash, reset: resetTx } = useSendTransaction();
+
+  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash: txHash });
 
   const { data: isClaimed, refetch: refetchClaimed } = useReadContract({
     address: deployment?.merkleDrop as Hex,
@@ -157,8 +159,11 @@ export function MultisigClaimForm({
     });
   })();
 
-  // track claim success — only when we have a real tx hash
+  // track claim success — only when receipt confirms
   useEffect(() => {
+    if (txHash && isConfirming) {
+      setStatus("Transaction submitted, waiting for confirmation...");
+    }
     if (isSuccess && txHash) {
       setStep("success");
       setStatus("Claim successful!");
@@ -167,7 +172,7 @@ export function MultisigClaimForm({
     if (isError && claimError?.message) {
       setError(parseRevertReason(claimError.message));
     }
-  }, [isSuccess, isError, claimError, refetchClaimed, txHash]);
+  }, [isSuccess, isConfirming, isError, claimError, refetchClaimed, txHash]);
 
   // update step based on state
   useEffect(() => {
@@ -390,7 +395,6 @@ export function MultisigClaimForm({
       sendTransaction({
         to: deployment.merkleDrop as Hex,
         data,
-        gas: 1_000_000n,
       });
     } catch (e) {
       setError(`Claim failed: ${e instanceof Error ? e.message : "Unknown error"}`);

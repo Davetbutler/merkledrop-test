@@ -56,7 +56,8 @@ describe("TrustlessMerkleClaim", function () {
     merkleDrop = (await merkleDropFactory.deploy(
       await token.getAddress(),
       merkleRoot,
-      bech32Prefix
+      bech32Prefix,
+      owner.address
     )) as unknown as TrustlessMerkleClaim;
     await merkleDrop.waitForDeployment();
     merkleDropAddress = await merkleDrop.getAddress();
@@ -356,22 +357,29 @@ describe("TrustlessMerkleClaim", function () {
     it("should reject zero token address", async function () {
       const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       await expect(
-        merkleDropFactory.deploy(ethers.ZeroAddress, merkleRoot, bech32Prefix)
+        merkleDropFactory.deploy(ethers.ZeroAddress, merkleRoot, bech32Prefix, owner.address)
       ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
     });
 
     it("should reject zero merkle root", async function () {
       const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       await expect(
-        merkleDropFactory.deploy(await token.getAddress(), ethers.ZeroHash, bech32Prefix)
+        merkleDropFactory.deploy(await token.getAddress(), ethers.ZeroHash, bech32Prefix, owner.address)
       ).to.be.revertedWithCustomError(merkleDrop, "ZeroMerkleRoot");
     });
 
     it("should reject empty bech32 prefix", async function () {
       const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       await expect(
-        merkleDropFactory.deploy(await token.getAddress(), merkleRoot, "")
+        merkleDropFactory.deploy(await token.getAddress(), merkleRoot, "", owner.address)
       ).to.be.revertedWithCustomError(merkleDrop, "EmptyPrefix");
+    });
+
+    it("should reject zero funder address", async function () {
+      const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
+      await expect(
+        merkleDropFactory.deploy(await token.getAddress(), merkleRoot, bech32Prefix, ethers.ZeroAddress)
+      ).to.be.revertedWithCustomError(merkleDrop, "ZeroAddress");
     });
 
     it("should set immutable merkle root", async function () {
@@ -417,7 +425,8 @@ describe("TrustlessMerkleClaim", function () {
       const emptyDrop = (await emptyDropFactory.deploy(
         await token.getAddress(),
         merkleRoot,
-        bech32Prefix
+        bech32Prefix,
+        owner.address
       )) as unknown as TrustlessMerkleClaim;
       await emptyDrop.waitForDeployment();
       const emptyDropAddress = await emptyDrop.getAddress();
@@ -567,7 +576,8 @@ describe("TrustlessMerkleClaim", function () {
       msMerkleDrop = (await merkleDropFactory.deploy(
         await msToken.getAddress(),
         msTree.root,
-        bech32Prefix
+        bech32Prefix,
+        owner.address
       )) as unknown as TrustlessMerkleClaim;
       await msMerkleDrop.waitForDeployment();
       msMerkleDropAddress = await msMerkleDrop.getAddress();
@@ -943,7 +953,8 @@ describe("TrustlessMerkleClaim", function () {
       const singleDrop = (await dropFactory.deploy(
         await singleToken.getAddress(),
         singleTree.root,
-        bech32Prefix
+        bech32Prefix,
+        owner.address
       )) as unknown as TrustlessMerkleClaim;
       await singleDrop.waitForDeployment();
       const singleDropAddr = await singleDrop.getAddress();

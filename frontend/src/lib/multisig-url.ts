@@ -22,13 +22,27 @@ export function encodeMultisigUrl(data: MultisigUrlData): string {
   return `#multisig=${base64}`;
 }
 
+function isValidEvmAddress(addr: string): boolean {
+  return /^0x[0-9a-fA-F]{40}$/.test(addr);
+}
+
 export function decodeMultisigUrl(hash: string): MultisigUrlData | null {
   if (!hash.startsWith("#multisig=")) return null;
   try {
     const base64 = hash.slice("#multisig=".length);
     const json = atob(base64);
     const data = JSON.parse(json) as MultisigUrlData;
-    if (!data.cosmosAddress || !data.threshold) return null;
+
+    if (!data.cosmosAddress) return null;
+    if (typeof data.threshold !== "number" || data.threshold < 1) return null;
+    if (typeof data.totalSigners !== "number" || data.totalSigners < data.threshold) return null;
+    if (typeof data.index !== "number" || data.index < 0) return null;
+    if (typeof data.amount !== "string" || !/^\d+$/.test(data.amount)) return null;
+    if (!isValidEvmAddress(data.destination)) return null;
+    if (!Array.isArray(data.proof) || !data.proof.every(p => typeof p === "string")) return null;
+    if (!Array.isArray(data.pubkeys)) return null;
+    if (!Array.isArray(data.signatures)) return null;
+
     return data;
   } catch {
     return null;

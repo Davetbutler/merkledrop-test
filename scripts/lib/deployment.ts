@@ -48,3 +48,15 @@ export async function isDeployed(address: string): Promise<boolean> {
   const code = await ethers.provider.getCode(address);
   return code !== "0x";
 }
+
+const SUPPORTED_CHAIN_IDS = new Set([1n, 11155111n]);
+
+export async function validateNetwork(isFork: boolean): Promise<bigint> {
+  const chainId = (await ethers.provider.getNetwork()).chainId;
+  if (!SUPPORTED_CHAIN_IDS.has(chainId) && !isFork) {
+    throw new Error(
+      `unsupported chain ID ${chainId}. supported: ${[...SUPPORTED_CHAIN_IDS].join(", ")} (or fork)`,
+    );
+  }
+  return chainId;
+}

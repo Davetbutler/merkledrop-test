@@ -24,9 +24,9 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
 
     event Claimed(uint256 indexed index, address indexed destination, string cosmosAddress, uint256 amount);
     event Funded(address indexed funder, uint256 amount);
+    event Recovered(address indexed token, address indexed to, uint256 amount);
 
     error AlreadyClaimed(uint256 index);
-    error AlreadyFunded();
     error InvalidProof();
     error InvalidSignature();
     error PubkeyAddressMismatch();
@@ -56,17 +56,21 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
     /// @param _token Address of the NIL token contract (must be pre-funded)
     /// @param _merkleRoot Root of the merkle tree containing all valid claims
     /// @param _bech32Prefix The bech32 prefix for cosmos addresses (e.g., "nillion")
+    /// @param _funder Address authorized to call fund()
     constructor(
         address _token,
         bytes32 _merkleRoot,
-        string memory _bech32Prefix
+        string memory _bech32Prefix,
+        address _funder
     ) Ownable(msg.sender) {
         if (_token == address(0)) revert ZeroAddress();
         if (_merkleRoot == bytes32(0)) revert ZeroMerkleRoot();
         if (bytes(_bech32Prefix).length == 0) revert EmptyPrefix();
+        if (_funder == address(0)) revert ZeroAddress();
         token = IERC20(_token);
         merkleRoot = _merkleRoot;
         bech32Prefix = _bech32Prefix;
+        funder = _funder;
     }
 
     /// @notice Claims tokens by proving Cosmos address ownership with a signature
@@ -317,28 +321,33 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
     /// @param amount Number of tokens to transfer into the contract
     function fund(uint256 amount) external whenNotPaused {
         if (amount == 0) revert ZeroAmount();
-        if (funder != address(0) && funder != msg.sender) revert AlreadyFunded();
-        funder = msg.sender;
+        if (msg.sender != funder) revert NotFunder();
         token.safeTransferFrom(msg.sender, address(this), amount);
         emit Funded(msg.sender, amount);
     }
 
-    /// @notice Pauses all claims (admin only)
-    function pause() external onlyOwner {
+    modifier onlyOwnerOrFunder() {
+        if (msg.sender != owner() && msg.sender != funder) revert NotFunder();
+        _;
+    }
+
+    /// @notice Pauses all claims (owner or funder)
+    function pause() external onlyOwnerOrFunder {
         _pause();
     }
 
-    /// @notice Resumes claims after pause (admin only)
-    function unpause() external onlyOwner {
+    /// @notice Resumes claims after pause (owner or funder)
+    function unpause() external onlyOwnerOrFunder {
         _unpause();
     }
 
-    /// @notice Recover ERC20 tokens mistakenly sent to this contract (admin only)
+    /// @notice Recover ERC20 tokens mistakenly sent to this contract (owner or funder)
     /// @dev For recovering non-NIL tokens. To recover remaining NIL intended for claims, use recoverUnclaimedTokens.
-    function recoverERC20(address erc20, address to, uint256 amount) external onlyOwner {
+    function recoverERC20(address erc20, address to, uint256 amount) external onlyOwnerOrFunder {
         require(erc20 != address(token), "use recoverUnclaimedTokens");
         require(to != address(0), "to=0");
         IERC20(erc20).safeTransfer(to, amount);
+        emit Recovered(erc20, to, amount);
     }
 
     /// @notice Recover remaining unclaimed NIL when distribution is paused
@@ -347,5 +356,6 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
         if (msg.sender != funder) revert NotFunder();
         require(to != address(0), "to=0");
         token.safeTransfer(to, amount);
+        emit Recovered(address(token), to, amount);
     }
 }

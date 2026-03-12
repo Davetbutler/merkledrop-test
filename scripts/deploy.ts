@@ -9,6 +9,7 @@ import {
   isDeployed,
   merkleOutputPath,
   networkDir,
+  validateNetwork,
 } from "./lib/deployment";
 
 const MAINNET_NIL_TOKEN = "0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47";
@@ -44,18 +45,6 @@ function loadMerkleOutputOrThrow(): MerkleOutput {
     );
   }
   return JSON.parse(readFileSync(path, "utf-8"));
-}
-
-const SUPPORTED_CHAIN_IDS = new Set([1n, 11155111n]);
-
-async function validateNetwork(isFork: boolean): Promise<bigint> {
-  const chainId = (await ethers.provider.getNetwork()).chainId;
-  if (!SUPPORTED_CHAIN_IDS.has(chainId) && !isFork) {
-    throw new Error(
-      `unsupported chain ID ${chainId}. supported: ${[...SUPPORTED_CHAIN_IDS].join(", ")} (or fork)`,
-    );
-  }
-  return chainId;
 }
 
 async function getDeployerAndToken(tokenAddress: string) {
@@ -96,6 +85,7 @@ async function reuseOrDeployMerkleDrop(
   merkleRoot: string,
   bech32Prefix: string,
   tokenAddress: string,
+  funderAddress: string,
   deployer: Signer,
   dryRun: boolean,
 ) {
@@ -116,15 +106,16 @@ async function reuseOrDeployMerkleDrop(
     console.log(`  token:        ${tokenAddress}`);
     console.log(`  merkleRoot:   ${merkleRoot}`);
     console.log(`  bech32Prefix: ${bech32Prefix}`);
+    console.log(`  funder:       ${funderAddress}`);
     const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
-    const deployTx = await merkleDropFactory.getDeployTransaction(tokenAddress, merkleRoot, bech32Prefix);
+    const deployTx = await merkleDropFactory.getDeployTransaction(tokenAddress, merkleRoot, bech32Prefix, funderAddress);
     const estimatedGas = await ethers.provider.estimateGas({ ...deployTx, from: await deployer.getAddress() });
     console.log(`  estimated gas: ${estimatedGas}`);
     return "0x" + "0".repeat(40);
   }
 
   const merkleDropFactory = (await ethers.getContractFactory("TrustlessMerkleClaim")).connect(deployer);
-  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot, bech32Prefix);
+  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot, bech32Prefix, funderAddress);
   await merkleDrop.waitForDeployment();
   const address = await merkleDrop.getAddress();
   console.log(`TrustlessMerkleClaim (deployed): ${address}`);
@@ -173,7 +164,7 @@ async function main() {
   console.log(`\nToken: ${tokenAddress}`);
 
   const existing = loadDeployment();
-  const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, tokenAddress, deployer, dryRun);
+  const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, tokenAddress, deployerAddress, deployer, dryRun);
 
   if (!dryRun) {
     saveDeployment({

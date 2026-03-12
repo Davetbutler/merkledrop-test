@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useSendTransaction, useReadContract, useChainId, useSwitchChain } from "wagmi";
+import { useSendTransaction, useWaitForTransactionReceipt, useReadContract, useChainId, useSwitchChain } from "wagmi";
 import { Hex, toHex, encodeFunctionData } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
 import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "../lib/keplr";
@@ -68,7 +68,9 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   const [error, setError] = useState<string>("");
   const [claimSucceeded, setClaimSucceeded] = useState(false);
 
-  const { sendTransaction, isPending: isClaimPending, isSuccess, isError, error: claimError, data: txHash, reset: resetTx } = useSendTransaction();
+  const { sendTransaction, isPending: isClaimPending, isError, error: claimError, data: txHash, reset: resetTx } = useSendTransaction();
+
+  const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash: txHash });
 
   const { data: isClaimed, refetch: refetchClaimed, error: claimedReadError, isLoading: isClaimedLoading } = useReadContract({
     address: deployment?.merkleDrop as Hex,
@@ -128,6 +130,9 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
   }, [keplrConnection, eligibility, evmConnected, claimData, isClaimed, claimedStatusPending, claimSucceeded]);
 
   useEffect(() => {
+    if (txHash && isConfirming && !claimSucceeded) {
+      setStatus("Transaction submitted, waiting for confirmation...");
+    }
     if (isSuccess && txHash && !claimSucceeded) {
       setClaimSucceeded(true);
       setStep("success");
@@ -138,7 +143,7 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
     if (isError && claimError?.message) {
       setError(parseRevertReason(claimError.message));
     }
-  }, [isSuccess, isError, claimError, refetchClaimed, claimSucceeded]);
+  }, [isSuccess, isConfirming, isError, claimError, refetchClaimed, claimSucceeded, txHash]);
 
   const handleConnectKeplr = useCallback(async () => {
     setError("");
@@ -230,7 +235,6 @@ export function ClaimForm({ evmAddress, evmConnected, onConnectEvm, onDisconnect
       sendTransaction({
         to: deployment.merkleDrop as Hex,
         data,
-        gas: 1_000_000n,
       });
     } catch (e) {
       setError(`Claim failed: ${e instanceof Error ? e.message : "Unknown error"}`);
