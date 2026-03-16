@@ -375,7 +375,7 @@ describe("TrustlessMerkleClaim", function () {
       ).to.be.revertedWithCustomError(merkleDrop, "EmptyPrefix");
     });
 
-    it("should reject zero funder address", async function () {
+    it("should reject zero operator address", async function () {
       const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
       await expect(
         merkleDropFactory.deploy(await token.getAddress(), merkleRoot, bech32Prefix, ethers.ZeroAddress)
@@ -388,7 +388,7 @@ describe("TrustlessMerkleClaim", function () {
   });
 
   describe("admin", function () {
-    it("should allow owner to pause and unpause", async function () {
+    it("should allow operator to pause and unpause", async function () {
       await merkleDrop.pause();
       expect(await merkleDrop.paused()).to.be.true;
 

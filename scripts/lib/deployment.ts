@@ -9,7 +9,8 @@ export interface Deployment {
   bech32Prefix: string;
   chainId: string;
   deployer: string;
-  funder?: string;
+  operator?: string;
+  totalClaimable?: string;
 }
 
 export function networkDir(): string {

@@ -1,16 +1,11 @@
 import { ethers, network } from "hardhat";
-import { existsSync, readFileSync } from "fs";
-import { MerkleOutput } from "./types";
 import {
   loadDeployment,
-  saveDeployment,
-  merkleOutputPath,
   validateNetwork,
 } from "./lib/deployment";
 
 const ERC20_ABI = [
   "function balanceOf(address) view returns (uint256)",
-  "function approve(address spender, uint256 amount) returns (bool)",
   "function mint(address to, uint256 amount)",
 ];
 
@@ -55,43 +50,27 @@ async function setERC20Balance(tokenAddress: string, account: string, amount: bi
   throw new Error("could not find ERC20 balance storage slot — the token may use a non-standard layout");
 }
 
-function loadMerkleOutputOrThrow(): MerkleOutput {
-  const path = merkleOutputPath();
-  if (!existsSync(path)) {
-    throw new Error(
-      `${path} not found — run prepare first:\n  npx hardhat run scripts/prepare.ts --network ${network.name}`,
-    );
-  }
-  return JSON.parse(readFileSync(path, "utf-8"));
-}
-
-function totalClaimableAmount(merkle: MerkleOutput): bigint {
-  return merkle.proofs.reduce((sum, p) => sum + BigInt(p.amount), 0n);
-}
-
 async function main() {
   const isFork = network.name === "dev";
+  const isTestnet = network.name === "sepolia";
   console.log(`=== Fund MerkleClaim Contract${isFork ? " (fork)" : ""} ===\n`);
 
   await validateNetwork(isFork);
 
   const deployment = loadDeployment();
   if (!deployment) throw new Error("no deployment found — run deploy first");
+  if (!deployment.totalClaimable) throw new Error("deployment.json missing totalClaimable — redeploy to populate it");
 
-  const merkleOutput = loadMerkleOutputOrThrow();
-  const totalClaimable = totalClaimableAmount(merkleOutput);
+  const totalClaimable = BigInt(deployment.totalClaimable);
+  const contractAddress = deployment.merkleDrop;
 
-  const [funder] = await ethers.getSigners();
-  const funderAddress = await funder.getAddress();
-  const token = new ethers.Contract(deployment.token, ERC20_ABI, funder);
-  const merkleDropBase = await ethers.getContractAt("TrustlessMerkleClaim", deployment.merkleDrop);
-  const merkleDrop = merkleDropBase.connect(funder);
+  const [signer] = await ethers.getSigners();
+  const token = new ethers.Contract(deployment.token, ERC20_ABI, signer);
 
-  console.log(`MerkleDrop: ${deployment.merkleDrop}`);
+  console.log(`MerkleDrop: ${contractAddress}`);
   console.log(`Token:      ${deployment.token}`);
-  console.log(`Funder:     ${funderAddress}`);
 
-  const contractBalance: bigint = await token.balanceOf(deployment.merkleDrop);
+  const contractBalance: bigint = await token.balanceOf(contractAddress);
   console.log(`\nContract balance: ${contractBalance}`);
   console.log(`Total claimable:  ${totalClaimable}`);
 
@@ -103,43 +82,26 @@ async function main() {
   const needed = totalClaimable - contractBalance;
   console.log(`Needed:           ${needed}`);
 
-  let funderBalance: bigint = await token.balanceOf(funderAddress);
-  const isTestnet = network.name === "sepolia";
-
-  if (isFork && funderBalance < needed) {
-    console.log("Fork: funder has insufficient NIL, setting balance via storage...");
-    await setERC20Balance(deployment.token, funderAddress, needed);
-    funderBalance = needed;
-  } else if (isTestnet && funderBalance < needed) {
-    console.log("Testnet: minting test tokens to funder...");
-    const mintTx = await token.mint(funderAddress, needed - funderBalance);
+  if (isFork) {
+    // fork: set balance directly via storage manipulation
+    console.log("Fork: setting contract balance via storage...");
+    await setERC20Balance(deployment.token, contractAddress, totalClaimable);
+  } else if (isTestnet) {
+    // testnet: mint directly to the contract
+    console.log("Testnet: minting test tokens to contract...");
+    const mintTx = await token.mint(contractAddress, needed);
     await mintTx.wait();
-    funderBalance = await token.balanceOf(funderAddress);
-    console.log(`Minted. Funder balance: ${funderBalance}`);
-  } else if (funderBalance < needed) {
-    throw new Error(`funder has ${funderBalance} NIL but needs ${needed}`);
+    console.log(`Minted ${needed} tokens to ${contractAddress}`);
+  } else {
+    // mainnet: tokens must be minted externally (by Nillion via the token contract)
+    throw new Error(
+      `contract needs ${needed} more tokens.\n` +
+      `on mainnet, tokens must be minted directly to the contract (${contractAddress}) via the token contract.`,
+    );
   }
 
-  console.log(`\nApproving ${needed} NIL for contract...`);
-  const approveTx = await token.approve(deployment.merkleDrop, needed);
-  await approveTx.wait();
-
-  console.log(`Calling fund(${needed})...`);
-  const fundTx = await merkleDrop.fund(needed);
-  await fundTx.wait();
-
-  // verify
-  const onChainFunder: string = await merkleDrop.funder();
-  const newBalance: bigint = await token.balanceOf(deployment.merkleDrop);
-  console.log(`\nOn-chain funder: ${onChainFunder}`);
-  console.log(`Contract balance: ${newBalance}`);
-
-  if (onChainFunder.toLowerCase() !== funderAddress.toLowerCase()) {
-    throw new Error(`funder mismatch: expected ${funderAddress}, got ${onChainFunder}`);
-  }
-
-  // update deployment with funder
-  saveDeployment({ ...deployment, funder: funderAddress });
+  const newBalance: bigint = await token.balanceOf(contractAddress);
+  console.log(`\nContract balance: ${newBalance}`);
   console.log("\n=== Funding Complete ===");
 }
 

@@ -19,28 +19,23 @@ async function main() {
   const token = new ethers.Contract(deployment.token, ERC20_ABI, signer);
   const merkleDrop = await ethers.getContractAt("TrustlessMerkleClaim", deployment.merkleDrop, signer);
 
-  const contractFunder: string = await merkleDrop.funder();
+  const contractOperator: string = await merkleDrop.operator();
 
-  if (contractFunder === ethers.ZeroAddress) {
-    throw new Error("no funder set on contract — fund the contract first");
+  if (contractOperator === ethers.ZeroAddress) {
+    throw new Error("no operator set on contract");
   }
 
-  if (signerAddress.toLowerCase() !== contractFunder.toLowerCase()) {
+  if (signerAddress.toLowerCase() !== contractOperator.toLowerCase()) {
     throw new Error(
-      `signer ${signerAddress} is not the funder (${contractFunder}) — only the funder can withdraw`,
+      `signer ${signerAddress} is not the operator (${contractOperator}) — only the operator can withdraw`,
     );
   }
 
-  console.log(`Signer: ${signerAddress} (funder)`);
+  console.log(`Signer: ${signerAddress} (operator)`);
 
-  // ensure paused before recovering — only owner can pause
+  // ensure paused before recovering
   const isPaused: boolean = await merkleDrop.paused();
   if (!isPaused) {
-    const contractOwner: string = await merkleDrop.owner();
-    const isAlsoOwner = signerAddress.toLowerCase() === contractOwner.toLowerCase();
-    if (!isAlsoOwner) {
-      throw new Error("contract is not paused and only the owner can pause — ask the owner to pause first");
-    }
     console.log("Not paused; pausing first...");
     await (await merkleDrop.pause()).wait();
   }
@@ -51,15 +46,12 @@ async function main() {
     return;
   }
 
-  const before = await token.balanceOf(signerAddress);
-  console.log(`Withdrawing ${contractBalance.toString()} to ${signerAddress}...`);
-  const tx = await merkleDrop.recoverUnclaimedTokens(signerAddress, contractBalance);
+  console.log(`Recovering ${contractBalance.toString()} tokens to operator...`);
+  const tx = await merkleDrop.recoverUnclaimedTokens();
   const receipt = await tx.wait();
-  console.log(`Withdrawn in tx: ${receipt?.hash}`);
+  console.log(`Recovered in tx: ${receipt?.hash}`);
 
-  const after = await token.balanceOf(signerAddress);
   const remaining: bigint = await token.balanceOf(deployment.merkleDrop);
-  console.log(`Balance delta: ${(after - before).toString()}`);
   console.log(`Contract remaining: ${remaining.toString()}`);
 }
 

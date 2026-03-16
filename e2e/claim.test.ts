@@ -22,7 +22,8 @@ const MERKLE_DROP_ABI = [
   "function claimed(uint256 index) external view returns (bool)",
   "function paused() external view returns (bool)",
   "function pause() external",
-  "function recoverUnclaimedTokens(address to, uint256 amount) external",
+  "function recoverUnclaimedTokens() external",
+  "function operator() external view returns (address)",
   "function recoverERC20(address erc20, address to, uint256 amount) external",
 ];
 
@@ -251,18 +252,20 @@ describe("E2E Claim Flow", function () {
     expect(reverted, "duplicate multisig claim should have reverted").to.be.true;
   });
 
-  it("should pause, forbid ERC20 recovery for NIL, and withdraw remainder to deployer", async function () {
+  it("should pause, forbid ERC20 recovery for NIL, and withdraw remainder to operator", async function () {
     const merkleDrop = new ethers.Contract(deployment.merkleDrop, MERKLE_DROP_ABI, signer);
     const token = new ethers.Contract(deployment.token, ERC20_ABI, provider);
 
-    // Pause contract
+    const operatorAddress: string = await merkleDrop.operator();
+
+    // pause contract
     const alreadyPaused: boolean = await merkleDrop.paused();
     if (!alreadyPaused) {
       const tx = await merkleDrop.pause();
       await tx.wait();
     }
 
-    // Ensure recoverERC20 cannot be used for the NIL token
+    // ensure recoverERC20 cannot be used for the NIL token
     let reverted = false;
     try {
       const tx = await merkleDrop.recoverERC20(deployment.token, deployerAddress, 1n);
@@ -272,19 +275,19 @@ describe("E2E Claim Flow", function () {
     }
     expect(reverted, "recoverERC20 should revert for NIL token").to.be.true;
 
-    // Withdraw remainder via recoverUnclaimedTokens
-    const beforeDeployer: bigint = await token.balanceOf(deployerAddress);
+    // withdraw remainder via recoverUnclaimedTokens (sends to operator)
+    const beforeOperator: bigint = await token.balanceOf(operatorAddress);
     const beforeContract: bigint = await token.balanceOf(deployment.merkleDrop);
 
     if (beforeContract > 0n) {
-      const tx = await merkleDrop.recoverUnclaimedTokens(deployerAddress, beforeContract);
+      const tx = await merkleDrop.recoverUnclaimedTokens();
       await tx.wait();
     }
 
-    const afterDeployer: bigint = await token.balanceOf(deployerAddress);
+    const afterOperator: bigint = await token.balanceOf(operatorAddress);
     const afterContract: bigint = await token.balanceOf(deployment.merkleDrop);
 
     expect(afterContract, "contract should be emptied").to.equal(0n);
-    expect(afterDeployer - beforeDeployer, "deployer balance should increase by remainder").to.equal(beforeContract);
+    expect(afterOperator - beforeOperator, "operator balance should increase by remainder").to.equal(beforeContract);
   });
 });

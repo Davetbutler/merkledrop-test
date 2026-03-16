@@ -34,7 +34,7 @@ function main() {
     throw new Error(`Missing ${deploymentSrc}. Run deploy for network=${NETWORK}.`);
   }
 
-  const merkleDst = join(publicDataDir, `merkle-output.${NETWORK}.json`);
+  const merkleDst = join(publicDataDir, "merkle-output.json");
   const deploymentDst = join(publicDataDir, "deployment.json");
   console.log("Copying deployment data to frontend/public/data/");
   cpSync(merkleSrc, merkleDst, { recursive: false });

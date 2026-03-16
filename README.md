@@ -76,7 +76,7 @@ npm run deploy:test-token:sepolia
 # 2. snapshot from Nillion mainnet + generate merkle tree
 #    (adds test addresses for dev wallets — not included in mainnet)
 # NOTE: this can take some time, so to skip this step you can download an already generated snapshot.
-# 
+#
 npm run prepare:sepolia
 # OR download a pre-built merkle output instead of running the snapshot:
 mkdir -p deployments/sepolia && curl -sL https://gist.githubusercontent.com/chatton/6c818a1898d810de5cf03fb1fcbc7f0d/raw/merkle-output.sepolia.json -o deployments/sepolia/merkle-output.sepolia.json
@@ -84,7 +84,7 @@ mkdir -p deployments/sepolia && curl -sL https://gist.githubusercontent.com/chat
 # 3. deploy MerkleClaim contract
 npm run deploy:sepolia
 
-# 4. mint test tokens and fund the contract (for mainnet, this will fund with real NIL tokens, nothing will be minted)
+# 4. mint test tokens directly to the contract
 npm run fund:sepolia
 
 # 5. start frontend
@@ -93,48 +93,22 @@ npm run frontend:sepolia
 
 Open http://localhost:3000
 
-The test token has a `mint()` function — the fund step auto-mints tokens as needed.
+The test token has a `mint()` function — the fund step mints tokens directly to the contract.
 
 ## Mainnet Flow
 
-**Required environment variables:**
-- `PRIVATE_KEY` — deployer EOA private key; account must hold both ETH (gas) and NIL (funding)
-- `MAINNET_RPC_URL` — Ethereum mainnet RPC endpoint
-
-**Optional environment variables:**
-- `NILLION_API_URL` — Nillion REST API for snapshot (default: `https://nillion-api.polkachu.com`)
-- `SNAPSHOT_HEIGHT` — pin snapshot to a specific block height
-- `DRY_RUN=1` — simulate deploy without sending transactions
+See [MAINNET_DEPLOYMENT.md](MAINNET_DEPLOYMENT.md) for the full mainnet deployment guide, including the two-party process between 01builders and Nillion.
 
 ```bash
-# 1. snapshot from Nillion mainnet + generate merkle tree
+# quick reference — see MAINNET_DEPLOYMENT.md for details
 SNAPSHOT_HEIGHT=<block_height> npm run prepare:mainnet
-
-# 2. deploy contract (or dry-run first)
-npm run deploy:mainnet:dry-run   # validate without sending txs
-npm run deploy:mainnet           # deploy for real
-
-# 3. fund the contract with NIL
-npm run fund:mainnet
-
-# 4. build standalone frontend bundle
-npm run bundle:frontend:mainnet
-# output: dist-frontend/ (contains server.js, .next/static, public/data/*.json)
+npm run deploy:mainnet
 ```
 
-The mainnet NIL token (`0x7Cf9a80db3B29eE8efE3710AadB7b95270572d47`) is hardcoded. The deployer must already hold sufficient NIL — there is no minting.
+## Operations (dev)
 
-**Frontend environment variables (Vercel / production):**
-- `NEXT_PUBLIC_NETWORK` — must be set to `mainnet`
-- `NEXT_PUBLIC_WC_PROJECT_ID` — WalletConnect project ID (optional, enables WalletConnect in wallet modal)
-- `NEXT_PUBLIC_MAINNET_RPC_URL` — custom Ethereum RPC (optional, viem uses its default if unset)
-
-The frontend does not require the Nillion chain to be running. Keplr operations (connect, sign) are handled locally with the user's stored keys. The Cosmos RPC/REST URLs (`NEXT_PUBLIC_COSMOS_RPC`, `NEXT_PUBLIC_COSMOS_REST`) are only passed to Keplr's `experimentalSuggestChain` so it can register the chain — they are not called by the frontend and default to mainnet values.
-
-## Operations
-
-- Pause claims: `npm run pause:mainnet` / `npm run pause:dev`
-- Withdraw unclaimed tokens: `npm run withdraw:mainnet` / `npm run withdraw:dev`
+- Pause claims: `npm run pause:dev`
+- Recover unclaimed tokens: `npm run withdraw:dev`
 - Verify a claim: `ADDRESS=0x... npm run verify-claim:mainnet`
 - Top up ETH (dev only): `ADDRESS=0x... npm run topup-eth:dev`
 
@@ -144,7 +118,7 @@ Each step produces files under `deployments/{network}/`. The deploy step copies 
 
 ```
 deployments/{network}/
-├── deployment.json                  # contract addresses, chain ID, deployer, funder
+├── deployment.json                  # contract addresses, chain ID, deployer, operator
 ├── snapshot-balances.{network}.json # raw snapshot from Nillion chain
 └── merkle-output.{network}.json    # merkle tree + proofs
 

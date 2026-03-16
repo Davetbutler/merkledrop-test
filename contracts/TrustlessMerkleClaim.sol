@@ -2,7 +2,6 @@
 pragma solidity ^0.8.24;
 
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -11,19 +10,18 @@ import {CosmosVerifier} from "./lib/CosmosVerifier.sol";
 
 /// @title TrustlessMerkleClaim
 /// @notice Trustless claiming contract that verifies Cosmos ADR-036 signatures on-chain
-/// @dev Users prove Cosmos address ownership directly to the contract without backend
-contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
-    using CosmosVerifier for bytes;
+/// @dev Users prove Cosmos address ownership directly to the contract without backend.
+///      Tokens are loaded externally (e.g. via ERC20 mint or transfer) — there is no fund() function.
+contract TrustlessMerkleClaim is Pausable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     IERC20 public immutable token;
     bytes32 public immutable merkleRoot;
     string public bech32Prefix;
-    address public funder;
+    address public operator;
     mapping(uint256 => bool) public claimed;
 
     event Claimed(uint256 indexed index, address indexed destination, string cosmosAddress, uint256 amount);
-    event Funded(address indexed funder, uint256 amount);
     event Recovered(address indexed token, address indexed to, uint256 amount);
 
     error AlreadyClaimed(uint256 index);
@@ -32,14 +30,14 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
     error PubkeyAddressMismatch();
     error InvalidPubkeyLength();
     error InvalidSignatureLength();
-    error NotFunder();
+    error NotOperator();
     error ZeroAddress();
-    error ZeroAmount();
     error ZeroMerkleRoot();
     error EmptyPrefix();
     error InsufficientSignatures();
     error InvalidSignerIndex();
     error SignerIndicesNotSorted();
+    error UseRecoverUnclaimedTokens();
 
     struct MultisigClaimParams {
         uint256 index;
@@ -53,31 +51,31 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
         string cosmosAddress;
     }
 
-    /// @param _token Address of the NIL token contract (must be pre-funded)
+    /// @param _token Address of the NIL token contract
     /// @param _merkleRoot Root of the merkle tree containing all valid claims
     /// @param _bech32Prefix The bech32 prefix for cosmos addresses (e.g., "nillion")
-    /// @param _funder Address authorized to call fund()
+    /// @param _operator Address authorized to pause, unpause, and recover tokens
     constructor(
         address _token,
         bytes32 _merkleRoot,
         string memory _bech32Prefix,
-        address _funder
-    ) Ownable(msg.sender) {
+        address _operator
+    ) {
         if (_token == address(0)) revert ZeroAddress();
         if (_merkleRoot == bytes32(0)) revert ZeroMerkleRoot();
         if (bytes(_bech32Prefix).length == 0) revert EmptyPrefix();
-        if (_funder == address(0)) revert ZeroAddress();
+        if (_operator == address(0)) revert ZeroAddress();
         token = IERC20(_token);
         merkleRoot = _merkleRoot;
         bech32Prefix = _bech32Prefix;
-        funder = _funder;
+        operator = _operator;
     }
 
     /// @notice Claims tokens by proving Cosmos address ownership with a signature
     /// @param index Unique identifier for this claim in the merkle tree
-    /// @param amount Number of tokens to mint (in smallest unit)
+    /// @param amount Number of tokens to claim (in smallest unit)
     /// @param proof Merkle proof demonstrating inclusion in the tree
-    /// @param destination EVM address where minted tokens will be sent
+    /// @param destination EVM address where tokens will be sent
     /// @param compressedPubkey 33-byte compressed secp256k1 public key from Keplr
     /// @param signature 64-byte signature (r || s) from Keplr ADR-036 signing
     /// @param cosmosAddress The bech32 cosmos address string (e.g., "nillion1...")
@@ -317,45 +315,36 @@ contract TrustlessMerkleClaim is Ownable, Pausable, ReentrancyGuard {
         return string(buffer);
     }
 
-    /// @notice Funds the contract with tokens for claims (requires prior ERC20 approval)
-    /// @param amount Number of tokens to transfer into the contract
-    function fund(uint256 amount) external whenNotPaused {
-        if (amount == 0) revert ZeroAmount();
-        if (msg.sender != funder) revert NotFunder();
-        token.safeTransferFrom(msg.sender, address(this), amount);
-        emit Funded(msg.sender, amount);
-    }
-
-    modifier onlyOwnerOrFunder() {
-        if (msg.sender != owner() && msg.sender != funder) revert NotFunder();
+    modifier onlyOperator() {
+        if (msg.sender != operator) revert NotOperator();
         _;
     }
 
-    /// @notice Pauses all claims (owner or funder)
-    function pause() external onlyOwnerOrFunder {
+    /// @notice Pauses all claims (operator only)
+    function pause() external onlyOperator {
         _pause();
     }
 
-    /// @notice Resumes claims after pause (owner or funder)
-    function unpause() external onlyOwnerOrFunder {
+    /// @notice Resumes claims after pause (operator only)
+    function unpause() external onlyOperator {
         _unpause();
     }
 
-    /// @notice Recover ERC20 tokens mistakenly sent to this contract (owner or funder)
-    /// @dev For recovering non-NIL tokens. To recover remaining NIL intended for claims, use recoverUnclaimedTokens.
-    function recoverERC20(address erc20, address to, uint256 amount) external onlyOwnerOrFunder {
-        require(erc20 != address(token), "use recoverUnclaimedTokens");
-        require(to != address(0), "to=0");
+    /// @notice Recover ERC20 tokens mistakenly sent to this contract (operator only)
+    /// @dev For recovering non-NIL tokens. To recover remaining NIL, use recoverUnclaimedTokens.
+    function recoverERC20(address erc20, address to, uint256 amount) external onlyOperator {
+        if (erc20 == address(token)) revert UseRecoverUnclaimedTokens();
+        if (to == address(0)) revert ZeroAddress();
         IERC20(erc20).safeTransfer(to, amount);
         emit Recovered(erc20, to, amount);
     }
 
-    /// @notice Recover remaining unclaimed NIL when distribution is paused
-    /// @dev Only callable by the funder. Requires the contract to be paused.
-    function recoverUnclaimedTokens(address to, uint256 amount) external whenPaused {
-        if (msg.sender != funder) revert NotFunder();
-        require(to != address(0), "to=0");
-        token.safeTransfer(to, amount);
-        emit Recovered(address(token), to, amount);
+    /// @notice Sends all remaining NIL tokens to the operator
+    /// @dev Only callable by the operator. Requires the contract to be paused.
+    function recoverUnclaimedTokens() external whenPaused {
+        if (msg.sender != operator) revert NotOperator();
+        uint256 balance = token.balanceOf(address(this));
+        token.safeTransfer(operator, balance);
+        emit Recovered(address(token), operator, balance);
     }
 }

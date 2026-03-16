@@ -85,7 +85,7 @@ async function reuseOrDeployMerkleDrop(
   merkleRoot: string,
   bech32Prefix: string,
   tokenAddress: string,
-  funderAddress: string,
+  operatorAddress: string,
   deployer: Signer,
   dryRun: boolean,
 ) {
@@ -106,16 +106,16 @@ async function reuseOrDeployMerkleDrop(
     console.log(`  token:        ${tokenAddress}`);
     console.log(`  merkleRoot:   ${merkleRoot}`);
     console.log(`  bech32Prefix: ${bech32Prefix}`);
-    console.log(`  funder:       ${funderAddress}`);
+    console.log(`  operator:     ${operatorAddress}`);
     const merkleDropFactory = await ethers.getContractFactory("TrustlessMerkleClaim");
-    const deployTx = await merkleDropFactory.getDeployTransaction(tokenAddress, merkleRoot, bech32Prefix, funderAddress);
+    const deployTx = await merkleDropFactory.getDeployTransaction(tokenAddress, merkleRoot, bech32Prefix, operatorAddress);
     const estimatedGas = await ethers.provider.estimateGas({ ...deployTx, from: await deployer.getAddress() });
     console.log(`  estimated gas: ${estimatedGas}`);
     return "0x" + "0".repeat(40);
   }
 
   const merkleDropFactory = (await ethers.getContractFactory("TrustlessMerkleClaim")).connect(deployer);
-  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot, bech32Prefix, funderAddress);
+  const merkleDrop = await merkleDropFactory.deploy(tokenAddress, merkleRoot, bech32Prefix, operatorAddress);
   await merkleDrop.waitForDeployment();
   const address = await merkleDrop.getAddress();
   console.log(`TrustlessMerkleClaim (deployed): ${address}`);
@@ -153,7 +153,21 @@ async function main() {
   const { deployer, token } = await getDeployerAndToken(tokenAddress);
   const deployerAddress = await deployer.getAddress();
 
+  // resolve operator address: on mainnet require explicit OPERATOR_ADDRESS
+  let operatorAddress: string;
+  if (process.env.OPERATOR_ADDRESS) {
+    operatorAddress = process.env.OPERATOR_ADDRESS;
+    if (!ethers.isAddress(operatorAddress)) {
+      throw new Error(`OPERATOR_ADDRESS is not a valid address: ${operatorAddress}`);
+    }
+  } else if (network.name === "mainnet") {
+    throw new Error("OPERATOR_ADDRESS env var is required for mainnet deployment");
+  } else {
+    operatorAddress = deployerAddress;
+  }
+
   console.log(`Deployer:  ${deployerAddress}`);
+  console.log(`Operator:  ${operatorAddress}`);
   console.log(`Network:   ${network.name} (chain ${chainId})`);
   console.log(`NIL token: ${tokenAddress}`);
 
@@ -164,7 +178,9 @@ async function main() {
   console.log(`\nToken: ${tokenAddress}`);
 
   const existing = loadDeployment();
-  const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, tokenAddress, deployerAddress, deployer, dryRun);
+  const merkleDropAddress = await reuseOrDeployMerkleDrop(existing?.merkleDrop, merkleOutput.root, BECH32_PREFIX, tokenAddress, operatorAddress, deployer, dryRun);
+
+  const totalClaimable = merkleOutput.proofs.reduce((sum, p) => sum + BigInt(p.amount), 0n);
 
   if (!dryRun) {
     saveDeployment({
@@ -173,6 +189,8 @@ async function main() {
       bech32Prefix: BECH32_PREFIX,
       chainId: chainId.toString(),
       deployer: deployerAddress,
+      operator: operatorAddress,
+      totalClaimable: totalClaimable.toString(),
     });
 
     copyFrontendData(merklePath);
