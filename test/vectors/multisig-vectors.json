@@ -1,0 +1,129 @@
+{
+  "prefix": "nillion",
+  "keys": [
+    {
+      "privateKey": "0000000000000000000000000000000000000000000000000000000000000001",
+      "compressedPubkey": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "address": "nillion1w508d6qejxtdg4y5r3zarvary0c5xw7kpaffym"
+    },
+    {
+      "privateKey": "0000000000000000000000000000000000000000000000000000000000000002",
+      "compressedPubkey": "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+      "address": "nillion1q6hag67dl53wl99vzg42z8eyzfz2xlkvtrc0a0"
+    },
+    {
+      "privateKey": "0000000000000000000000000000000000000000000000000000000000000006",
+      "compressedPubkey": "03fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556",
+      "address": "nillion10ldfeupqc9k2eaffep7cm6yml3ct3jwtrcqn3c"
+    }
+  ],
+  "multisigs": [
+    {
+      "compressedPubkeys": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        "03fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556"
+      ],
+      "threshold": 2,
+      "address": "nillion1xlrv89fdqwqhuvr2gmp4dwm06csj8vpsx75d4m",
+      "aminoBytes": "22c1f7e208021226eb5ae987210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817981226eb5ae9872102c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee51226eb5ae9872103fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556"
+    },
+    {
+      "compressedPubkeys": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        "03fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556"
+      ],
+      "threshold": 3,
+      "address": "nillion1826azqh2wuy8uvdm3ymytywjkunqn57wag4vu6",
+      "aminoBytes": "22c1f7e208031226eb5ae987210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817981226eb5ae9872102c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee51226eb5ae9872103fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556"
+    },
+    {
+      "compressedPubkeys": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+        "03fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556"
+      ],
+      "threshold": 1,
+      "address": "nillion1h6rad5ayns5ckm75shqu8hsj7zmg5rw69hcllg",
+      "aminoBytes": "22c1f7e208011226eb5ae987210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817981226eb5ae9872102c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee51226eb5ae9872103fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556"
+    },
+    {
+      "compressedPubkeys": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+      ],
+      "threshold": 2,
+      "address": "nillion103kjrkw6l0a9le0a0q0dsgy0uyt4jyhaug6alc",
+      "aminoBytes": "22c1f7e208021226eb5ae987210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817981226eb5ae9872102c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+    },
+    {
+      "compressedPubkeys": [
+        "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+      ],
+      "threshold": 1,
+      "address": "nillion14yuratewxwanej0ex3e09jec25480fxnv08a02",
+      "aminoBytes": "22c1f7e208011226eb5ae987210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    },
+    {
+      "compressedPubkeys": [
+        "033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c",
+        "0345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5",
+        "02de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd"
+      ],
+      "threshold": 2,
+      "address": "nillion1cvtxrld8dxnng03nkn4temz9mtwzgs0esc8dur",
+      "aminoBytes": "22c1f7e208021226eb5ae98721033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c1226eb5ae987210345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f51226eb5ae9872102de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd"
+    },
+    {
+      "compressedPubkeys": [
+        "033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c",
+        "02de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd",
+        "0345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5"
+      ],
+      "threshold": 2,
+      "address": "nillion1fqc6r5ns5lvxp5gp80u4e2jgw939laazx4a6xc",
+      "aminoBytes": "22c1f7e208021226eb5ae98721033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c1226eb5ae9872102de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd1226eb5ae987210345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5"
+    },
+    {
+      "compressedPubkeys": [
+        "0345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5",
+        "033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c",
+        "02de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd"
+      ],
+      "threshold": 2,
+      "address": "nillion1p3qwl8ne09u5rdep6we6n2yc2q00wwnn5w94ur",
+      "aminoBytes": "22c1f7e208021226eb5ae987210345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f51226eb5ae98721033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c1226eb5ae9872102de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd"
+    },
+    {
+      "compressedPubkeys": [
+        "0345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5",
+        "02de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd",
+        "033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c"
+      ],
+      "threshold": 2,
+      "address": "nillion1purgg898srmd0gp4lrfugx93yhae07kyefg6dm",
+      "aminoBytes": "22c1f7e208021226eb5ae987210345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f51226eb5ae9872102de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd1226eb5ae98721033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c"
+    },
+    {
+      "compressedPubkeys": [
+        "02de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd",
+        "033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c",
+        "0345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5"
+      ],
+      "threshold": 2,
+      "address": "nillion100hz2th0x3aa297007y8zrjphlxxxku6w6dnlw",
+      "aminoBytes": "22c1f7e208021226eb5ae9872102de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd1226eb5ae98721033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c1226eb5ae987210345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5"
+    },
+    {
+      "compressedPubkeys": [
+        "02de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd",
+        "0345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5",
+        "033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c"
+      ],
+      "threshold": 2,
+      "address": "nillion12e9kxw7f5yrhrzrfe445kfhq3lgxyck6dw2cg8",
+      "aminoBytes": "22c1f7e208021226eb5ae9872102de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd1226eb5ae987210345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f51226eb5ae98721033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c"
+    }
+  ]
+}

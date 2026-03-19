@@ -1,10 +1,11 @@
 import { sha256 } from "@noble/hashes/sha2.js";
+import { ripemd160 } from "@noble/hashes/legacy.js";
 import { bech32 } from "bech32";
 
 const BECH32_PREFIX = "nillion";
 
 // derives a cosmos multisig address from compressed pubkeys and threshold.
-// replicates the amino encoding: 22C1F7E2 <varint innerLen> 08 <threshold> [12 26 EB5AE987 21 <key>]...
+// replicates the amino encoding: 22C1F7E2 08 <threshold> [12 26 EB5AE987 21 <key>]...
 // address = sha256(amino_bytes)[:20]
 export function deriveMultisigAddress(
   compressedPubkeys: Uint8Array[],
@@ -13,18 +14,7 @@ export function deriveMultisigAddress(
   if (threshold < 1 || threshold > compressedPubkeys.length || threshold >= 128) {
     throw new Error(`invalid threshold: ${threshold} (keys: ${compressedPubkeys.length})`);
   }
-  const numKeys = compressedPubkeys.length;
-  const innerLength = 2 + 40 * numKeys;
-
-  let varintBytes: number[];
-  if (innerLength < 128) {
-    varintBytes = [innerLength];
-  } else {
-    varintBytes = [(innerLength & 0x7f) | 0x80, innerLength >> 7];
-  }
-
   const parts: number[] = [0x22, 0xc1, 0xf7, 0xe2];
-  parts.push(...varintBytes);
   parts.push(0x08, threshold);
 
   for (const key of compressedPubkeys) {
@@ -51,6 +41,24 @@ export function hexToBytes(hex: string): Uint8Array {
 
 export function bytesToHex(bytes: Uint8Array): string {
   return "0x" + Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// derives the cosmos address bytes for a single compressed pubkey: ripemd160(sha256(pubkey))
+function cosmosAddressBytes(compressedPubkey: Uint8Array): Uint8Array {
+  return ripemd160(sha256(compressedPubkey));
+}
+
+// sorts compressed pubkeys by their cosmos address bytes (ascending).
+// this matches the cosmos SDK CLI default sort order used when creating multisig keys.
+export function sortPubkeysByAddress(pubkeys: Uint8Array[]): Uint8Array[] {
+  return [...pubkeys].sort((a, b) => {
+    const addrA = cosmosAddressBytes(a);
+    const addrB = cosmosAddressBytes(b);
+    for (let i = 0; i < addrA.length; i++) {
+      if (addrA[i] !== addrB[i]) return addrA[i] - addrB[i];
+    }
+    return 0;
+  });
 }
 
 export function isValidCompressedPubkey(hex: string): boolean {

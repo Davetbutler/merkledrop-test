@@ -9,8 +9,10 @@ import {
   cosmosKeyPairFromPrivateKey,
   signAdr036Message,
   bytesToHex,
+  hexToBytes,
   CosmosKeyPair,
   deriveMultisigAddress,
+  sortPubkeysByAddress,
 } from "./helpers/cosmos-signer";
 
 describe("CosmosVerifier", function () {
@@ -367,8 +369,7 @@ describe("CosmosVerifier", function () {
       expect(addrABC).to.not.equal(addrBCA);
     });
 
-    it("handles 4+ keys (2-byte varint inner length)", async function () {
-      // generate 4 keys — inner length = 2 + 40*4 = 162, needs 2-byte varint
+    it("handles 4+ keys", async function () {
       const privKeys = [
         "0000000000000000000000000000000000000000000000000000000000000001",
         "0000000000000000000000000000000000000000000000000000000000000002",
@@ -413,6 +414,74 @@ describe("CosmosVerifier", function () {
       await expect(
         harness.deriveMultisigAddressBytes([shortKey], 1)
       ).to.be.revertedWithCustomError(harness, "InvalidPubkeyLength");
+    });
+
+    describe("sortPubkeysByAddress produces correct multisig address regardless of input order", function () {
+      const realPubkeyHexes = [
+        "033e3c6fb944dafb948113fe3b46a9c5c5a3e1f2d893b84256f5c95b065755135c", // user1
+        "0345003443c49650e3dceb4c1cb28b55400e55399cba1ab4ce8d8204d8bb3409f5", // user2
+        "02de94be24ff08f39b2bdfecb99432f0d79ed2eac1b471805893a1b862972393bd", // user3
+      ];
+      const expectedAddress = "nillion1p3qwl8ne09u5rdep6we6n2yc2q00wwnn5w94ur";
+
+      // all 6 permutations of 3 keys
+      const permutations = [
+        [0, 1, 2], [0, 2, 1], [1, 0, 2],
+        [1, 2, 0], [2, 0, 1], [2, 1, 0],
+      ];
+
+      for (const perm of permutations) {
+        const labels = ["user1", "user2", "user3"];
+        const permLabel = perm.map(i => labels[i]).join(", ");
+
+        it(`input order [${permLabel}] produces ${expectedAddress}`, function () {
+          const pubkeys = perm.map(i => hexToBytes(realPubkeyHexes[i]));
+          const sorted = sortPubkeysByAddress(pubkeys);
+          const { address } = deriveMultisigAddress(sorted, 2);
+          expect(address).to.equal(expectedAddress);
+        });
+      }
+    });
+
+    describe("cross-validate against Go SDK vectors", function () {
+      interface MultisigVector {
+        compressedPubkeys: string[];
+        threshold: number;
+        address: string;
+        aminoBytes: string;
+      }
+      interface Vectors {
+        prefix: string;
+        multisigs: MultisigVector[];
+      }
+
+      let vectors: Vectors;
+
+      before(function () {
+        vectors = require("./vectors/multisig-vectors.json");
+      });
+
+      it("all vectors match Go SDK addresses", async function () {
+        for (const v of vectors.multisigs) {
+          const pubkeys = v.compressedPubkeys.map(
+            (hex) => Uint8Array.from(Buffer.from(hex, "hex"))
+          );
+
+          // validate TS helper
+          const { address: tsAddress } = deriveMultisigAddress(pubkeys, v.threshold);
+          expect(tsAddress).to.equal(v.address,
+            `TS address mismatch for threshold=${v.threshold}, ${v.compressedPubkeys.length} keys`);
+
+          // validate contract
+          const contractAddrBytes = await harness.deriveMultisigAddressBytes(
+            v.compressedPubkeys.map((h) => "0x" + h),
+            v.threshold
+          );
+          const contractBech32 = await harness.toBech32(vectors.prefix, contractAddrBytes);
+          expect(contractBech32).to.equal(v.address,
+            `contract address mismatch for threshold=${v.threshold}, ${v.compressedPubkeys.length} keys`);
+        }
+      });
     });
   });
 });

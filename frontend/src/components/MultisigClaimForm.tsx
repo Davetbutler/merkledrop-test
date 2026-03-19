@@ -5,7 +5,7 @@ import { useSendTransaction, useWaitForTransactionReceipt, useReadContract, useC
 import { Hex, toHex, encodeFunctionData } from "viem";
 import { MERKLE_DROP_ABI } from "../config/contract";
 import { connectKeplr, signWithKeplr, isKeplrInstalled, KeplrConnection } from "../lib/keplr";
-import { deriveMultisigAddress, hexToBytes, bytesToHex, isValidCompressedPubkey } from "../lib/multisig";
+import { deriveMultisigAddress, hexToBytes, bytesToHex, isValidCompressedPubkey, sortPubkeysByAddress } from "../lib/multisig";
 import { MultisigUrlData, decodeMultisigUrl, buildMultisigShareUrl } from "../lib/multisig-url";
 
 interface Deployment {
@@ -343,14 +343,13 @@ export function MultisigClaimForm({
     setStatus("Verifying multisig address derivation...");
 
     try {
-      // sort pubkeys lexicographically (case-insensitive hex comparison)
-      const sortedPubkeys = [...collectedPubkeys].sort((a, b) =>
-        a.toLowerCase().localeCompare(b.toLowerCase())
-      );
+      // sort pubkeys by cosmos address bytes (matches cosmos SDK CLI default)
+      const pubkeyBytes = collectedPubkeys.map(p => hexToBytes(p));
+      const sorted = sortPubkeysByAddress(pubkeyBytes);
+      const sortedPubkeys = sorted.map(b => bytesToHex(b).slice(2));
 
       // verify derived address matches
-      const pubkeyBytes = sortedPubkeys.map(p => hexToBytes(p));
-      const derivedAddress = deriveMultisigAddress(pubkeyBytes, threshold);
+      const derivedAddress = deriveMultisigAddress(sorted, threshold);
       if (derivedAddress !== multisigAddress) {
         setError(`Address mismatch: derived ${derivedAddress} but expected ${multisigAddress}. Check that all pubkeys are correct.`);
         setStatus("");

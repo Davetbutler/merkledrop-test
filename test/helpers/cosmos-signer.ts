@@ -149,31 +149,14 @@ export function verifyPubkeyMatchesAddress(
 }
 
 /// derives a cosmos multisig address from compressed pubkeys and threshold.
-/// replicates the amino encoding: 22C1F7E2 <varint innerLen> 08 <threshold> [12 26 EB5AE987 21 <key>]...
+/// replicates the amino encoding: 22C1F7E2 08 <threshold> [12 26 EB5AE987 21 <key>]...
 /// address = sha256(amino_bytes)[:20]
 export function deriveMultisigAddress(
   compressedPubkeys: Uint8Array[],
   threshold: number,
   prefix: string = BECH32_PREFIX
 ): { address: string; addressBytes: Uint8Array } {
-  const numKeys = compressedPubkeys.length;
-  const innerLength = 2 + 40 * numKeys;
-
-  // build the varint for inner length
-  let varintBytes: number[];
-  if (innerLength < 128) {
-    varintBytes = [innerLength];
-  } else {
-    varintBytes = [(innerLength & 0x7f) | 0x80, innerLength >> 7];
-  }
-
-  // amino prefix
   const parts: number[] = [0x22, 0xc1, 0xf7, 0xe2];
-
-  // varint inner length
-  parts.push(...varintBytes);
-
-  // field 1: threshold
   parts.push(0x08, threshold);
 
   // field 2: each pubkey
@@ -190,6 +173,19 @@ export function deriveMultisigAddress(
   const address = bech32.encode(prefix, words);
 
   return { address, addressBytes };
+}
+
+/// sorts compressed pubkeys by their cosmos address bytes (ascending).
+/// this matches the cosmos SDK CLI default sort order used when creating multisig keys.
+export function sortPubkeysByAddress(pubkeys: Uint8Array[]): Uint8Array[] {
+  return [...pubkeys].sort((a, b) => {
+    const addrA = ripemd160(sha256(a));
+    const addrB = ripemd160(sha256(b));
+    for (let i = 0; i < addrA.length; i++) {
+      if (addrA[i] !== addrB[i]) return addrA[i] - addrB[i];
+    }
+    return 0;
+  });
 }
 
 /// signs an ADR-036 message using the multisig address as the signer field.

@@ -68,7 +68,7 @@ library CosmosVerifier {
     /// @notice Derives the 20-byte Cosmos multisig address from a set of compressed pubkeys and threshold.
     /// @dev reconstructs the amino-encoded multisig public key and takes sha256[:20] as the address.
     /// amino layout:
-    ///   22C1F7E2 <varint innerLen> 08 <varint threshold> [12 26 EB5AE987 21 <33-byte key>]...
+    ///   22C1F7E2 08 <varint threshold> [12 26 EB5AE987 21 <33-byte key>]...
     /// address = sha256(amino_bytes)[:20] (multisig uses sha256 only, not ripemd160(sha256(...))).
     /// @param compressedPubkeys ordered set of 33-byte compressed secp256k1 public keys
     /// @param threshold minimum number of signers required
@@ -87,14 +87,8 @@ library CosmosVerifier {
             if (compressedPubkeys[i].length != 33) revert InvalidPubkeyLength();
         }
 
-        // inner length = 2 (field 1: 08 + threshold byte) + 40 * numKeys (field 2: 7-byte prefix + 33-byte key each)
-        uint256 innerLength = 2 + (40 * numKeys);
-
-        // varint size: 1 byte for values < 128, 2 bytes for 128+
-        uint256 varintSize = innerLength < 128 ? 1 : 2;
-
-        // total buffer: 4 (amino prefix) + varintSize + innerLength
-        bytes memory buffer = new bytes(4 + varintSize + innerLength);
+        // total buffer: 4 (amino prefix) + 2 (threshold field) + 40 * numKeys (pubkey fields)
+        bytes memory buffer = new bytes(4 + 2 + (40 * numKeys));
 
         uint256 offset = 0;
 
@@ -103,14 +97,6 @@ library CosmosVerifier {
         buffer[offset++] = 0xC1;
         buffer[offset++] = 0xF7;
         buffer[offset++] = 0xE2;
-
-        // varint-encoded inner length
-        if (varintSize == 1) {
-            buffer[offset++] = bytes1(uint8(innerLength));
-        } else {
-            buffer[offset++] = bytes1(uint8((innerLength & 0x7F) | 0x80));
-            buffer[offset++] = bytes1(uint8(innerLength >> 7));
-        }
 
         // field 1: threshold (protobuf varint, field number 1)
         buffer[offset++] = 0x08;
